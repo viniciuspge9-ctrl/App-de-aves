@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#1b5e20"/>
+  <circle cx="256" cy="256" r="196" fill="#2e7d32"/>
+  <!-- bird body -->
+  <path d="M150 320 C150 230 210 170 300 165 C360 162 410 190 420 235 C428 272 405 300 370 312 C330 326 250 330 200 330 C170 330 150 328 150 320 Z" fill="#ffffff"/>
+  <!-- wing -->
+  <path d="M210 250 C250 225 320 225 355 255 C320 285 250 285 210 250 Z" fill="#c8e6c9"/>
+  <!-- head -->
+  <circle cx="392" cy="205" r="42" fill="#ffffff"/>
+  <!-- beak -->
+  <path d="M430 195 L478 208 L430 222 Z" fill="#ffb300"/>
+  <!-- eye -->
+  <circle cx="402" cy="198" r="8" fill="#1b5e20"/>
+  <!-- tail -->
+  <path d="M150 300 L96 268 L108 310 L84 330 L150 330 Z" fill="#ffffff"/>
+  <!-- legs -->
+  <path d="M250 330 L250 372 M300 330 L300 372" stroke="#ffb300" stroke-width="10" stroke-linecap="round"/>
+  <!-- branch -->
+  <path d="M120 372 L400 372" stroke="#8d6e63" stroke-width="14" stroke-linecap="round"/>
+</svg>

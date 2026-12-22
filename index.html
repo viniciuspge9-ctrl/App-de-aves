@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#1b5e20">
+<meta name="description" content="App de Aves — caderno de campo para registrar lifers e avistamentos de aves do Brasil. Funciona no seu aparelho, sem conta e sem servidor.">
+<title>App de Aves</title>
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{
+  --green-900:#123f1e; --green-800:#1b5e20; --green-700:#2e7d32; --green-600:#43a047;
+  --green-100:#e8f5e9; --green-50:#f1f8e9; --lime:#7cb342; --amber:#ffb300;
+  --bg:#f4f8f2; --card:#ffffff; --ink:#1c2b1f; --muted:#5f7263; --line:#dce8dc;
+  --blue:#1565c0; --purple:#6a1b9a; --red:#c62828; --sand:#faf7ef;
+  --shadow:0 2px 10px rgba(18,63,30,.10); --radius:16px;
+}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  background:var(--bg); color:var(--ink); font-size:16px; line-height:1.45;
+  padding-bottom:calc(72px + env(safe-area-inset-bottom));
+}
+button{font-family:inherit; cursor:pointer}
+input,select,textarea{font-family:inherit; font-size:16px}
+img{max-width:100%}
+
+/* ---------- header ---------- */
+header{
+  background:linear-gradient(135deg,#1b5e20 0%,#2e7d32 55%,#558b2f 100%);
+  color:#fff; padding:18px 16px 20px; position:sticky; top:0; z-index:40;
+  box-shadow:0 2px 12px rgba(0,0,0,.18);
+}
+.header-inner{max-width:720px; margin:0 auto; display:flex; align-items:center; gap:12px}
+.logo{width:52px; height:52px; flex:0 0 52px; border-radius:14px; overflow:hidden; box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.logo img{width:100%; height:100%; display:block}
+.header-text{flex:1; min-width:0}
+.header-text h1{margin:0; font-size:22px; letter-spacing:.2px}
+.header-text p{margin:2px 0 0; font-size:12.5px; opacity:.88}
+.install-btn{
+  display:none; background:#fff; color:var(--green-800); border:0; border-radius:999px;
+  padding:9px 14px; font-weight:700; font-size:13.5px; box-shadow:0 2px 8px rgba(0,0,0,.2);
+}
+.install-btn.show{display:inline-block}
+
+main{max-width:720px; margin:0 auto; padding:16px 14px 8px}
+.screen{display:none; animation:fade .18s ease}
+.screen.active{display:block}
+@keyframes fade{from{opacity:0; transform:translateY(4px)} to{opacity:1; transform:none}}
+
+h2{font-size:19px; margin:4px 0 4px}
+.lead{color:var(--muted); font-size:14px; margin:0 0 14px}
+
+/* ---------- cards ---------- */
+.card{background:var(--card); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:16px; margin-bottom:14px}
+.card h3{margin:0 0 8px; font-size:16px}
+.card p{margin:0 0 8px}
+.muted{color:var(--muted); font-size:13.5px}
+.small{font-size:12.5px}
+
+/* ---------- progress ---------- */
+.progress-card{background:linear-gradient(135deg,#1b5e20,#33691e); color:#fff; border:0}
+.progress-card .big{font-size:26px; font-weight:800; line-height:1.1}
+.progress-card .sub{opacity:.85; font-size:13.5px; margin-top:2px}
+.bar{height:10px; background:rgba(255,255,255,.25); border-radius:99px; margin-top:12px; overflow:hidden}
+.bar > i{display:block; height:100%; background:var(--amber); border-radius:99px; width:0; transition:width .5s ease}
+.progress-stats{display:flex; gap:8px; margin-top:12px}
+.stat{flex:1; background:rgba(255,255,255,.12); border-radius:10px; padding:8px 10px}
+.stat b{display:block; font-size:18px}
+.stat span{font-size:11.5px; opacity:.85}
+
+/* ---------- form ---------- */
+label{display:block; font-weight:700; font-size:13.5px; margin:14px 0 5px}
+label:first-child{margin-top:0}
+input[type=text],input[type=date],input[type=search],textarea,select{
+  width:100%; padding:11px 12px; border:1.5px solid var(--line); border-radius:12px;
+  background:#fff; color:var(--ink); outline:none;
+}
+input:focus,textarea:focus,select:focus{border-color:var(--green-600); box-shadow:0 0 0 3px rgba(67,160,71,.18)}
+textarea{resize:vertical; min-height:64px}
+.hint{font-size:12.5px; color:var(--muted); margin-top:4px}
+.warn{
+  display:none; margin-top:8px; background:#fff8e1; border:1px solid #ffe082; color:#7a5c00;
+  border-radius:10px; padding:9px 11px; font-size:13.5px;
+}
+.warn.show{display:block}
+.suggest{position:relative}
+.suggest-list{
+  position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:30; background:#fff;
+  border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,.16);
+  max-height:260px; overflow:auto; display:none;
+}
+.suggest-list.show{display:block}
+.suggest-item{padding:10px 12px; border-bottom:1px solid #f0f0f0; cursor:pointer}
+.suggest-item:last-child{border-bottom:0}
+.suggest-item:hover,.suggest-item.active{background:var(--green-50)}
+.suggest-item .nm{font-weight:700}
+.suggest-item .sc{font-style:italic; color:var(--muted); font-size:13px}
+.suggest-item .tag{float:right; font-size:11px; font-weight:700; color:var(--green-700); background:var(--green-100); padding:2px 7px; border-radius:99px}
+.btn{
+  display:inline-block; border:0; border-radius:12px; padding:12px 18px; font-weight:700; font-size:15px;
+}
+.btn-primary{background:var(--green-700); color:#fff; width:100%; margin-top:16px; box-shadow:0 2px 8px rgba(46,125,50,.35)}
+.btn-primary:active{background:var(--green-800)}
+.btn-ghost{background:var(--green-100); color:var(--green-800)}
+.btn-outline{background:#fff; border:1.5px solid var(--green-700); color:var(--green-700)}
+.btn-danger{background:#fce4ec; color:var(--red)}
+.btn-sm{padding:8px 12px; font-size:13.5px; border-radius:10px}
+.btn-row{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+.btn-row .btn{flex:1; margin-top:0; white-space:nowrap}
+
+.photo-drop{
+  border:2px dashed #a5d6a7; border-radius:12px; padding:14px; text-align:center; color:var(--muted);
+  background:var(--green-50); cursor:pointer;
+}
+.photo-drop img{border-radius:10px; max-height:220px; display:block; margin:0 auto}
+.photo-drop .ph-ic{font-size:30px; line-height:1}
+.photo-input{display:none}
+
+/* ---------- map ---------- */
+.map-box{border:1.5px solid var(--line); border-radius:12px; overflow:hidden; margin-top:8px}
+.map-box .leaflet-container{height:280px; width:100%; background:#dfe9dc; font:inherit}
+.map-modal .leaflet-container{height:340px; width:100%; border-radius:12px}
+.map-actions{display:flex; gap:8px; margin-top:8px}
+.map-actions .btn{flex:1; margin-top:0}
+.coords{font-size:12px; color:var(--muted); margin-top:6px; font-family:ui-monospace,Menlo,monospace}
+
+/* ---------- lists ---------- */
+.search-row{display:flex; gap:8px; margin-bottom:10px}
+.search-row input{flex:1}
+.chips{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px}
+.chip{
+  border:1.5px solid var(--line); background:#fff; border-radius:999px; padding:7px 13px;
+  font-size:13px; font-weight:600; color:var(--ink);
+}
+.chip.on{background:var(--green-800); color:#fff; border-color:var(--green-800)}
+.sp-item{
+  display:flex; gap:12px; align-items:flex-start; background:#fff; border:1px solid var(--line);
+  border-radius:14px; padding:12px; margin-bottom:8px; cursor:pointer; box-shadow:var(--shadow);
+}
+.sp-item:active{background:var(--green-50)}
+.sp-thumb{
+  width:52px; height:52px; flex:0 0 52px; border-radius:12px; background:var(--green-100);
+  display:flex; align-items:center; justify-content:center; overflow:hidden; font-size:24px;
+}
+.sp-thumb img{width:100%; height:100%; object-fit:cover; display:block}
+.sp-body{flex:1; min-width:0}
+.sp-name{font-weight:700; font-size:15.5px}
+.sp-sci{font-style:italic; color:var(--muted); font-size:13px}
+.sp-meta{font-size:12.5px; color:var(--muted); margin-top:2px}
+.badge{
+  display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:99px; margin:2px 2px 0 0;
+}
+.b-lifer{background:#fff3e0; color:#e65100; border:1px solid #ffcc80}
+.b-reg{background:var(--green-100); color:var(--green-800); border:1px solid #a5d6a7}
+.b-end{background:#e8f5e9; color:#1b5e20; border:1px solid #a5d6a7}
+.b-vis{background:#e3f2fd; color:var(--blue); border:1px solid #90caf9}
+.b-vag{background:#f3e5f5; color:var(--purple); border:1px solid #ce93d8}
+.b-int{background:#fff8e1; color:#8d6e00; border:1px solid #ffe082}
+.b-ext{background:#fce4ec; color:var(--red); border:1px solid #ef9a9a}
+.count-line{font-size:13px; color:var(--muted); margin:0 0 10px}
+.load-more{width:100%; margin:4px 0 12px}
+.empty{
+  text-align:center; color:var(--muted); background:#fff; border:1.5px dashed var(--line);
+  border-radius:var(--radius); padding:28px 18px; margin-bottom:14px;
+}
+.empty .big-ic{font-size:40px; line-height:1}
+.empty p{margin:8px 0 0}
+
+/* ---------- profile ---------- */
+.avatar-wrap{display:flex; gap:14px; align-items:center}
+.avatar{
+  width:84px; height:84px; flex:0 0 84px; border-radius:50%; background:var(--green-100);
+  border:3px solid #fff; box-shadow:var(--shadow); display:flex; align-items:center; justify-content:center;
+  font-size:36px; overflow:hidden;
+}
+.avatar img{width:100%; height:100%; object-fit:cover; display:block}
+.avatar-wrap .who{flex:1; min-width:0}
+.avatar-wrap .who b{font-size:17px; display:block}
+.avatar-wrap .who span{color:var(--muted); font-size:13.5px}
+
+/* ---------- bottom nav ---------- */
+nav{
+  position:fixed; left:0; right:0; bottom:0; z-index:50; background:#fff; border-top:1px solid var(--line);
+  padding-bottom:env(safe-area-inset-bottom); box-shadow:0 -2px 12px rgba(0,0,0,.06);
+}
+.nav-inner{max-width:720px; margin:0 auto; display:flex}
+.nav-btn{
+  flex:1; border:0; background:none; padding:9px 4px 8px; color:var(--muted);
+  display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:600;
+}
+.nav-btn svg{width:24px; height:24px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round}
+.nav-btn.on{color:var(--green-700)}
+.nav-btn .dot{
+  position:absolute; top:6px; right:calc(50% - 18px); width:8px; height:8px; border-radius:50%;
+  background:var(--amber); display:none;
+}
+
+/* ---------- modal & toast ---------- */
+.modal-back{
+  position:fixed; inset:0; background:rgba(10,30,14,.55); z-index:100; display:none;
+  align-items:flex-end; justify-content:center;
+}
+.modal-back.show{display:flex}
+.modal{
+  background:#fff; width:100%; max-width:720px; max-height:88vh; overflow:auto;
+  border-radius:20px 20px 0 0; padding:18px 16px calc(20px + env(safe-area-inset-bottom));
+  animation:slideUp .2s ease;
+}
+@keyframes slideUp{from{transform:translateY(24px); opacity:.6} to{transform:none; opacity:1}}
+.modal h3{margin:0 0 4px; font-size:18px}
+.modal .close-x{float:right; border:0; background:var(--green-100); color:var(--green-800); width:32px; height:32px; border-radius:50%; font-size:17px; font-weight:700}
+.rec-row{display:flex; gap:10px; padding:10px 0; border-bottom:1px solid #f0f0f0; align-items:flex-start}
+.rec-row:last-child{border-bottom:0}
+.rec-thumb{width:56px; height:56px; flex:0 0 56px; border-radius:10px; background:var(--green-100); overflow:hidden; display:flex; align-items:center; justify-content:center; font-size:22px}
+.rec-thumb img{width:100%; height:100%; object-fit:cover}
+.rec-body{flex:1; min-width:0; font-size:13.5px}
+.rec-body b{font-size:14.5px}
+.toast{
+  position:fixed; left:50%; bottom:92px; transform:translateX(-50%) translateY(20px); z-index:200;
+  background:#263238; color:#fff; padding:11px 18px; border-radius:99px; font-size:14px; font-weight:600;
+  opacity:0; pointer-events:none; transition:all .25s ease; box-shadow:0 4px 16px rgba(0,0,0,.3); max-width:90vw; text-align:center;
+}
+.toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+.footer-note{text-align:center; color:var(--muted); font-size:12px; padding:18px 16px 6px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-inner">
+    <div class="logo"><img src="./icons/icon.svg" alt="App de Aves"></div>
+    <div class="header-text">
+      <h1>App de Aves</h1>
+      <p>Seu caderno de campo &bull; aves do Brasil</p>
+    </div>
+    <button id="installBtn" class="install-btn" type="button">Instalar app</button>
+  </div>
+</header>
+
+<main>
+  <!-- ============ REGISTRAR ============ -->
+  <section id="screen-registrar" class="screen active">
+    <h2 id="regTitle">Registrar avistamento</h2>
+    <p class="lead">Registre um lifer ou um novo avistamento. A data e o local são os do avistamento de verdade — mesmo que você esteja registrando dias depois, de outro lugar.</p>
+
+    <form id="regForm" class="card" autocomplete="off">
+      <label for="spInput">Espécie</label>
+      <div class="suggest">
+        <input type="text" id="spInput" placeholder="Ex.: carcará, saíra-sete-cores, Tangara seledon…" required>
+        <div id="spSuggest" class="suggest-list"></div>
+      </div>
+      <div id="spChosen" class="hint"></div>
+      <div id="alreadyWarn" class="warn">⚠️ Você já tem registro desta espécie. Este será um novo avistamento — o lifer continua sendo o primeiro.</div>
+
+      <label for="regDate">Data do avistamento</label>
+      <input type="date" id="regDate" required>
+      <div class="hint">Pode mudar para a data real da foto, mesmo que não seja hoje.</div>
+
+      <label for="locInput">Local</label>
+      <input type="text" id="locInput" placeholder="Ex.: Parque das Dunas, Natal/RN">
+      <div class="map-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="gpsBtn">📍 Usar minha localização</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="mapToggleBtn">🗺️ Marcar no mapa</button>
+      </div>
+      <div id="mapWrap" style="display:none">
+        <div class="search-row" style="margin-top:10px">
+          <input type="search" id="placeSearch" placeholder="Buscar lugar… ex.: Praia de Camurupim">
+          <button type="button" class="btn btn-outline btn-sm" id="placeSearchBtn">Buscar</button>
+        </div>
+        <div class="map-box"><div id="map"></div></div>
+        <div class="coords" id="coordsLine">Toque no mapa para marcar o ponto.</div>
+        <div class="hint">Arraste o marcador para ajustar. O nome do lugar é preenchido sozinho, mas você pode editar o campo Local acima.</div>
+      </div>
+
+      <label>Foto <span class="muted" style="font-weight:400">(opcional)</span></label>
+      <div class="photo-drop" id="photoDrop">
+        <div class="ph-ic">📷</div>
+        <div>Toque para adicionar a foto da ave</div>
+        <div class="small">A foto fica guardada no seu aparelho.</div>
+        <img id="photoPreview" alt="" style="display:none">
+      </div>
+      <input type="file" id="photoInput" class="photo-input" accept="image/*">
+
+      <label for="notesInput">Observações <span class="muted" style="font-weight:400">(opcional)</span></label>
+      <textarea id="notesInput" placeholder="Ex.: casal, cantando no alto da árvore, com filhotes…"></textarea>
+
+      <button type="submit" class="btn btn-primary" id="saveBtn">Salvar registro</button>
+      <button type="button" class="btn btn-ghost" id="cancelEditBtn" style="display:none; width:100%; margin-top:8px">Cancelar edição</button>
+    </form>
+  </section>
+
+  <!-- ============ MEUS LIFERS ============ -->
+  <section id="screen-lifers" class="screen">
+    <h2>Meus lifers</h2>
+    <p class="lead">Cada espécie que você viu pela primeira vez — e todos os avistamentos depois dela.</p>
+
+    <div class="card progress-card">
+      <div class="big" id="progressText">0 de 1.971 espécies</div>
+      <div class="sub">do Brasil já registradas por você</div>
+      <div class="bar"><i id="progressBar"></i></div>
+      <div class="progress-stats">
+        <div class="stat"><b id="statLifers">0</b><span>lifers</span></div>
+        <div class="stat"><b id="statRecords">0</b><span>avistamentos</span></div>
+        <div class="stat"><b id="statPct">0%</b><span>do Brasil</span></div>
+      </div>
+    </div>
+
+    <div id="lifersList"></div>
+    <div id="lifersEmpty" class="empty" style="display:none">
+      <div class="big-ic">🐦</div>
+      <p><b>Nenhum lifer ainda.</b><br>Registre seu primeiro avistamento na aba Registrar — pode ser uma ave do quintal mesmo.</p>
+    </div>
+  </section>
+
+  <!-- ============ ESPÉCIES ============ -->
+  <section id="screen-especies" class="screen">
+    <h2>Espécies do Brasil</h2>
+    <p class="lead">Lista oficial do CBRO (2ª edição, 2021). Toque numa espécie para registrar.</p>
+    <div class="search-row">
+      <input type="search" id="spSearch" placeholder="Buscar por nome, nome científico, família…">
+    </div>
+    <div class="chips" id="filterChips">
+      <button type="button" class="chip on" data-filter="all">Todas</button>
+      <button type="button" class="chip" data-filter="registered">Já registrei</button>
+      <button type="button" class="chip" data-filter="missing">Ainda faltam</button>
+      <button type="button" class="chip" data-filter="endemic">Endêmicas</button>
+    </div>
+    <p class="count-line" id="speciesCount"></p>
+    <div id="speciesList"></div>
+    <button type="button" class="btn btn-outline load-more" id="loadMoreBtn">Carregar mais</button>
+  </section>
+
+  <!-- ============ PERFIL ============ -->
+  <section id="screen-perfil" class="screen">
+    <h2>Meu perfil</h2>
+    <p class="lead">Seu perfil fica só no seu aparelho — nada é enviado para nenhum servidor.</p>
+    <div class="card">
+      <div class="avatar-wrap">
+        <div class="avatar" id="pfAvatar">🐦</div>
+        <div class="who">
+          <b id="pfNameView">Observador(a)</b>
+          <span id="pfHandleView">@observador</span><br>
+          <span id="pfCityView"></span>
+        </div>
+      </div>
+      <div class="progress-stats" style="margin-top:14px">
+        <div class="stat" style="background:var(--green-100)"><b id="pfStatLifers" style="color:var(--green-800)">0</b><span style="color:var(--muted)">lifers</span></div>
+        <div class="stat" style="background:var(--green-100)"><b id="pfStatRecords" style="color:var(--green-800)">0</b><span style="color:var(--muted)">avistamentos</span></div>
+        <div class="stat" style="background:var(--green-100)"><b id="pfStatPct" style="color:var(--green-800)">0%</b><span style="color:var(--muted)">do Brasil</span></div>
+      </div>
+    </div>
+
+    <form id="pfForm" class="card">
+      <h3>Editar perfil</h3>
+      <label for="pfPhotoInput">Foto de perfil</label>
+      <div class="photo-drop" id="pfPhotoDrop">
+        <div class="ph-ic">🖼️</div>
+        <div>Toque para escolher uma foto</div>
+        <img id="pfPhotoPreview" alt="" style="display:none">
+      </div>
+      <input type="file" id="pfPhotoInput" class="photo-input" accept="image/*">
+      <label for="pfName">Nome</label>
+      <input type="text" id="pfName" placeholder="Ex.: Vinícius" maxlength="60">
+      <label for="pfHandle">@ (apelido)</label>
+      <input type="text" id="pfHandle" placeholder="Ex.: vini_aves" maxlength="30">
+      <label for="pfCity">Cidade / UF</label>
+      <input type="text" id="pfCity" placeholder="Ex.: Natal/RN" maxlength="60">
+      <label for="pfBio">Bio</label>
+      <textarea id="pfBio" placeholder="Ex.: Observador de aves do RN. Apaixonado por lifers e passarinhadas ao amanhecer." maxlength="200"></textarea>
+      <button type="submit" class="btn btn-primary">Salvar perfil</button>
+    </form>
+
+    <div class="card">
+      <h3>Seus dados</h3>
+      <p class="muted">Tudo fica guardado neste aparelho (navegador). Se apagar os dados do navegador, os registros se perdem — faça backup exportando:</p>
+      <div class="btn-row">
+        <button type="button" class="btn btn-outline btn-sm" id="exportBtn">⬇️ Exportar meus dados</button>
+        <button type="button" class="btn btn-outline btn-sm" id="importBtn">⬆️ Importar backup</button>
+      </div>
+      <input type="file" id="importInput" class="photo-input" accept="application/json">
+      <div class="btn-row">
+        <button type="button" class="btn btn-danger btn-sm" id="wipeBtn">Apagar todos os meus dados</button>
+      </div>
+    </div>
+
+    <p class="footer-note">App de Aves • lista de espécies: CBRO, Lista comentada das aves do Brasil, 2ª edição (2021).<br>Versão PWA pessoal — sem conta, sem servidor, sem feed compartilhado.</p>
+  </section>
+</main>
+
+<nav>
+  <div class="nav-inner">
+    <button type="button" class="nav-btn on" data-screen="registrar">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Registrar
+    </button>
+    <button type="button" class="nav-btn" data-screen="lifers" style="position:relative">
+      <svg viewBox="0 0 24 24"><path d="M4 16c4-1 5-5 6-8 1 3 4 4 7 4-1 4-4 7-8 7-2 0-4-1-5-3z"/><circle cx="15" cy="8" r="1.4"/><path d="M9 21h6"/></svg>Meus lifers
+    </button>
+    <button type="button" class="nav-btn" data-screen="especies">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Espécies
+    </button>
+    <button type="button" class="nav-btn" data-screen="perfil">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-5.5 8-5.5s6.5 1.5 8 5.5"/></svg>Perfil
+    </button>
+  </div>
+</nav>
+
+<div class="modal-back" id="modalBack">
+  <div class="modal" id="modalBox">
+    <button type="button" class="close-x" id="modalClose">✕</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
