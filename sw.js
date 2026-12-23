@@ -1,5 +1,5 @@
 /* App de Aves — service worker (PWA com servidor) */
-const CACHE = 'app-de-aves-v4'; // v4: bibliotecas locais (sem CDN) — o login falhava quando o jsdelivr não carregava no celular
+const CACHE = 'app-de-aves-v5'; // v5: perfil da conta não herda foto/nome do aparelho; apagar conta mostra o erro real
 const SHELL = [
   './',
   './index.html',

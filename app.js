@@ -248,13 +248,16 @@ async function loadCloudProfile() {
   if (error) { console.warn('perfil nuvem:', error.message); return; }
   cloudProfile = data || null;
   if (cloudProfile) {
-    // Espelha no perfil local para a tela de perfil não ficar vazia.
+    // O perfil da CONTA é a única fonte quando logado: nunca herdar nome,
+    // cidade, bio ou foto do perfil local deste aparelho — ele pertence à
+    // conta anterior e vazaria para a conta nova (foi o que aconteceu com
+    // a foto ao criar uma conta de teste no mesmo celular).
     profile = {
-      name: cloudProfile.display_name || profile.name || '',
-      handle: cloudProfile.handle || profile.handle || '',
-      city: cloudProfile.city || profile.city || '',
-      bio: cloudProfile.bio || profile.bio || '',
-      avatarId: cloudProfile.avatar_url || profile.avatarId || ''
+      name: cloudProfile.display_name || '',
+      handle: cloudProfile.handle || '',
+      city: cloudProfile.city || '',
+      bio: cloudProfile.bio || '',
+      avatarId: cloudProfile.avatar_url || ''
     };
     saveProfile();
   }
@@ -1483,14 +1486,18 @@ $('#deleteAccountBtn').addEventListener('click', async () => {
   if (!cloudMode) return;
   if (!confirm('Apagar sua conta e TODOS os seus dados (perfil, registros, fotos, curtidas e comentários)? Isso não pode ser desfeito.')) return;
   if (!confirm('Tem certeza? Seus registros na nuvem serão apagados para sempre.')) return;
-  const { data: mine } = await sb.from('sightings').select('photo_url').eq('user_id', cloudUser.id);
-  const paths = (mine || []).map((r) => storagePathFromUrl(r.photo_url)).filter(Boolean);
-  if (paths.length) await sb.storage.from('photos').remove(paths);
-  if (cloudProfile && cloudProfile.avatar_url) await deletePhotoByUrl(cloudProfile.avatar_url);
-  const { error } = await sb.rpc('delete_own_account');
-  if (error) { toastErr('Não consegui apagar a conta', error); return; }
-  await sb.auth.signOut();
-  toast('Conta apagada.');
+  try {
+    const { data: mine } = await sb.from('sightings').select('photo_url').eq('user_id', cloudUser.id);
+    const paths = (mine || []).map((r) => storagePathFromUrl(r.photo_url)).filter(Boolean);
+    if (paths.length) await sb.storage.from('photos').remove(paths);
+    if (cloudProfile && cloudProfile.avatar_url) await deletePhotoByUrl(cloudProfile.avatar_url);
+    const { error } = await sb.rpc('delete_own_account');
+    if (error) throw error;
+    await sb.auth.signOut();
+    toast('Conta apagada.');
+  } catch (err) {
+    toastErr('Não consegui apagar a conta', err);
+  }
 });
 
 /* --- export / import / wipe (dados deste aparelho) --- */
