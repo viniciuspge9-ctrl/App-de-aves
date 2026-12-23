@@ -366,8 +366,8 @@ function showScreen(name) {
   window.scrollTo({ top: 0 });
   if (name === 'lifers') renderLifers();
   if (name === 'especies') renderCatalog();
-  if (name === 'perfil') renderProfileView();
-  if (name === 'feed') renderFeed(true);
+  if (name === 'perfil') { showProfileSub('view'); renderProfileView(); }
+  if (name === 'feed') { renderFeed(true); if (!$('#userSearch').value.trim()) loadObservers(); }
 }
 $$('.nav-btn').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.screen)));
 
@@ -1192,18 +1192,9 @@ $('#userSearch').addEventListener('input', (e) => {
   userSearchTimer = setTimeout(() => searchUsers(e.target.value.trim()), 350);
 });
 
-async function searchUsers(q) {
-  const box = $('#userResults');
-  if (!sb) { box.innerHTML = ''; return; }
-  if (q.length < 2) { box.innerHTML = ''; return; }
-  const clean = q.replace(/[%(),."\\]/g, '');
-  const { data, error } = await sb.from('profiles')
-    .select('id, display_name, handle, city, avatar_url')
-    .or('display_name.ilike.%' + clean + '%,handle.ilike.%' + clean + '%')
-    .limit(10);
-  if (error) { box.innerHTML = '<p class="muted">Não consegui buscar observadores.</p>'; console.error('[supabase] busca de observadores:', error); return; }
-  if (!data || !data.length) { box.innerHTML = '<p class="muted">Nenhum observador encontrado.</p>'; return; }
-  box.innerHTML = data.map((u) => {
+// Lista de observadores (busca ou recentes): mesmo item, mesmo clique.
+function userListHTML(users) {
+  return users.map((u) => {
     const isMe = cloudUser && u.id === cloudUser.id;
     const following = myFollowing.has(u.id);
     return '<div class="sp-item" data-uid="' + u.id + '">' +
@@ -1213,12 +1204,47 @@ async function searchUsers(q) {
       (isMe ? '' : '<button type="button" class="btn ' + (following ? 'btn-ghost' : 'btn-outline') + ' btn-sm" data-follow="' + u.id + '">' + (following ? 'Seguindo ✓' : 'Seguir') + '</button>') +
       '</div>';
   }).join('');
+}
+
+function bindUserList() {
   $$('#userResults [data-follow]').forEach((b) => b.addEventListener('click', async (ev) => {
     ev.stopPropagation();
     await toggleFollow(b.dataset.follow);
-    searchUsers($('#userSearch').value.trim());
+    const q = $('#userSearch').value.trim();
+    if (q.length < 2) loadObservers(); else searchUsers(q);
   }));
   $$('#userResults .sp-item').forEach((el) => el.addEventListener('click', () => openUserProfile(el.dataset.uid)));
+}
+
+// Observadores recentes — para descobrir gente sem saber o nome antes.
+// Antes só havia a busca por nome: sem saber o nome de ninguém, não dava
+// para chegar ao perfil de outro usuário.
+async function loadObservers() {
+  const box = $('#userResults');
+  if (!sb) { box.innerHTML = ''; return; }
+  const { data, error } = await sb.from('profiles')
+    .select('id, display_name, handle, city, avatar_url')
+    .order('created_at', { ascending: false }).limit(20);
+  if (error || !data) { box.innerHTML = ''; return; }
+  const others = data.filter((u) => !(cloudUser && u.id === cloudUser.id));
+  if (!others.length) { box.innerHTML = '<p class="muted">Nenhum outro observador por aqui ainda. Convide alguém para criar uma conta!</p>'; return; }
+  box.innerHTML = '<p class="muted">Observadores recentes — toque para ver o perfil:</p>' + userListHTML(others);
+  bindUserList();
+}
+
+async function searchUsers(q) {
+  const box = $('#userResults');
+  if (!sb) { box.innerHTML = ''; return; }
+  if (q.length < 2) { loadObservers(); return; }
+  const clean = q.replace(/[%(),."\\]/g, '');
+  const { data, error } = await sb.from('profiles')
+    .select('id, display_name, handle, city, avatar_url')
+    .or('display_name.ilike.%' + clean + '%,handle.ilike.%' + clean + '%')
+    .limit(10);
+  if (error) { box.innerHTML = '<p class="muted">Não consegui buscar observadores.</p>'; console.error('[supabase] busca de observadores:', error); return; }
+  if (!data || !data.length) { box.innerHTML = '<p class="muted">Nenhum observador encontrado.</p>'; return; }
+  box.innerHTML = userListHTML(data);
+  bindUserList();
 }
 
 async function toggleFollow(uid) {
@@ -1290,11 +1316,10 @@ function limparFormPerfil() {
   p.style.display = 'none';
 }
 
-// Sub-telas da aba Perfil: Entrar / Meu perfil / Editar perfil.
-let profileSub = 'login';
+// Sub-telas da aba Perfil: Meu perfil / Editar perfil.
+let profileSub = 'view';
 function showProfileSub(name) {
   profileSub = name;
-  $('#pfSubLogin').style.display = name === 'login' ? 'block' : 'none';
   $('#pfSubView').style.display = name === 'view' ? 'block' : 'none';
   $('#pfSubEdit').style.display = name === 'edit' ? 'block' : 'none';
 }
@@ -1332,11 +1357,20 @@ async function renderProfileView() {
   $('#pfHandle').value = v.handle;
   $('#pfCity').value = v.city;
   $('#pfBio').value = v.bio;
-  // Escolhe a sub-tela: deslogado vê Entrar; logado vê Meu perfil — mas
-  // nunca tira o usuário da edição no meio do caminho.
-  if (!cloudMode) showProfileSub('login');
-  else if (profileSub === 'login') showProfileSub('view');
+  // A bio aparece no cartão do perfil (antes só ia para o formulário).
+  $('#pfBioView').textContent = v.bio || '';
+  $('#pfBioView').style.display = v.bio ? 'block' : 'none';
+  // Deslogado: atalho para entrar (a conta agora fica em Configurações).
+  $('#pfLoginHint').style.display = cloudMode ? 'none' : 'block';
+  // Registros públicos do perfil (só existem com conta logada).
+  // cloudList tem as linhas cruas do banco (common_name, sighted_on,
+  // photo_url) — o formato local (name, date, photoId) só existe em records.
+  const pubs = cloudMode ? cloudList.filter((r) => r.is_public).sort((a, b) => String(b.sighted_on || '').localeCompare(String(a.sighted_on || ''))).slice(0, 20) : [];
+  $('#pfPublicList').innerHTML = pubs.length
+    ? pubs.map((p) => '<div class="rec-row"><div class="rec-thumb">' + (p.photo_url ? '<img src="' + esc(p.photo_url) + '" alt="">' : '🐦') + '</div><div class="rec-body"><b>' + esc(cap(p.common_name)) + '</b><br><span class="muted"><i>' + esc(p.sci) + '</i> • ' + esc(fmtDate(p.sighted_on)) + (p.location ? ' • 📍 ' + esc(p.location) : '') + '</span></div></div>').join('')
+    : '<p class="muted">Nenhum registro público ainda.</p>';
 }
+$('#goConfigBtn').addEventListener('click', () => showScreen('config'));
 $('#editProfileBtn').addEventListener('click', () => { renderProfileView(); showProfileSub('edit'); });
 $('#pfCancelBtn').addEventListener('click', () => { limparFormPerfil(); showProfileSub('view'); });
 $('#pfPhotoDrop').addEventListener('click', () => $('#pfPhotoInput').click());

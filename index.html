@@ -407,51 +407,8 @@ nav{
     <h2>Meu perfil</h2>
     <p class="lead">Seu perfil e sua conta. Sem login, tudo fica só neste aparelho; com login, seus registros vão para a nuvem e você pode publicar no feed.</p>
 
-    <!-- Sub-tela: Entrar -->
-    <div id="pfSubLogin">
-      <div class="card">
-        <h3>Conta</h3>
-        <div id="authLoggedOut">
-          <p class="muted">Entre para sincronizar seus registros, publicar no feed e seguir outros observadores.</p>
-          <label for="authEmail">E-mail</label>
-          <input type="email" id="authEmail" placeholder="voce@exemplo.com" autocomplete="email">
-          <label for="authPass">Senha</label>
-          <input type="password" id="authPass" placeholder="Mínimo de 6 caracteres" autocomplete="current-password">
-          <div class="btn-row">
-            <button type="button" class="btn btn-primary" id="loginBtn">Entrar</button>
-            <button type="button" class="btn btn-outline" id="signupBtn">Criar conta</button>
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn btn-ghost" id="googleBtn">Entrar com Google</button>
-          </div>
-          <p class="hint">Login com Google em breve.</p>
-          <p class="hint" id="authMsg"></p>
-        </div>
-      </div>
-    </div>
-
     <!-- Sub-tela: Meu perfil -->
-    <div id="pfSubView" style="display:none">
-      <div class="card">
-        <h3>Conta</h3>
-        <div id="authLoggedIn">
-          <p><b id="authEmailView"></b></p>
-          <p class="muted" id="authStatusView"></p>
-          <div class="btn-row">
-            <button type="button" class="btn btn-outline btn-sm" id="syncBtn">⬆️ Sincronizar registros deste aparelho</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="logoutBtn">Sair</button>
-          </div>
-          <p class="hint">A sincronização envia para a nuvem os registros deste aparelho que ainda não estão lá (começando privados), com as fotos.</p>
-          <div class="btn-row">
-            <button type="button" class="btn btn-outline btn-sm" id="testConnBtn">🔌 Testar conexão</button>
-          </div>
-          <p class="hint" id="connMsg"></p>
-          <div class="btn-row">
-            <button type="button" class="btn btn-danger btn-sm" id="deleteAccountBtn">Apagar minha conta e todos os meus dados</button>
-          </div>
-        </div>
-      </div>
-
+    <div id="pfSubView">
       <div class="card">
         <div class="avatar-wrap">
           <div class="avatar" id="pfAvatar">🐦</div>
@@ -461,6 +418,7 @@ nav{
             <span id="pfCityView"></span>
           </div>
         </div>
+        <p id="pfBioView" class="muted" style="margin-top:10px"></p>
         <div class="progress-stats" style="margin-top:14px">
           <div class="stat" style="background:var(--green-100)"><b id="pfStatLifers" style="color:var(--green-800)">0</b><span style="color:var(--muted)">lifers</span></div>
           <div class="stat" style="background:var(--green-100)"><b id="pfStatRecords" style="color:var(--green-800)">0</b><span style="color:var(--muted)">avistamentos</span></div>
@@ -469,19 +427,15 @@ nav{
         <div class="btn-row" style="margin-top:14px">
           <button type="button" class="btn btn-outline btn-sm" id="editProfileBtn">Editar perfil</button>
         </div>
+        <div id="pfLoginHint" style="display:none; margin-top:14px">
+          <p class="muted">Entre com sua conta para sincronizar seus registros e publicar no feed.</p>
+          <div class="btn-row"><button type="button" class="btn btn-outline btn-sm" id="goConfigBtn">Entrar / Criar conta</button></div>
+        </div>
       </div>
 
       <div class="card">
-        <h3>Seus dados</h3>
-        <p class="muted">Sem login, tudo fica guardado neste aparelho (navegador). Se apagar os dados do navegador, os registros se perdem — faça backup exportando. Com login, seus registros também ficam guardados na nuvem.</p>
-        <div class="btn-row">
-          <button type="button" class="btn btn-outline btn-sm" id="exportBtn">⬇️ Exportar meus dados</button>
-          <button type="button" class="btn btn-outline btn-sm" id="importBtn">⬆️ Importar backup</button>
-        </div>
-        <input type="file" id="importInput" class="photo-input" accept="application/json">
-        <div class="btn-row">
-          <button type="button" class="btn btn-danger btn-sm" id="wipeBtn">Apagar todos os meus dados</button>
-        </div>
+        <h3>Registros públicos</h3>
+        <div id="pfPublicList"></div>
       </div>
     </div>
 
@@ -513,6 +467,61 @@ nav{
 
     <p class="footer-note">App de Aves • lista de espécies: CBRO, Lista comentada das aves do Brasil, 2ª edição (2021).<br>Versão com conta e feed — seus registros ficam na nuvem quando você entra; sem login, continuam só no aparelho.</p>
   </section>
+
+  <!-- ============ CONFIGURAÇÕES ============ -->
+  <section id="screen-config" class="screen">
+    <h2>Configurações</h2>
+    <p class="lead">Sua conta e seus dados.</p>
+
+    <div class="card">
+      <h3>Conta</h3>
+      <div id="authLoggedOut">
+        <p class="muted">Entre para sincronizar seus registros, publicar no feed e seguir outros observadores.</p>
+        <label for="authEmail">E-mail</label>
+        <input type="email" id="authEmail" placeholder="voce@exemplo.com" autocomplete="email">
+        <label for="authPass">Senha</label>
+        <input type="password" id="authPass" placeholder="Mínimo de 6 caracteres" autocomplete="current-password">
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary" id="loginBtn">Entrar</button>
+          <button type="button" class="btn btn-outline" id="signupBtn">Criar conta</button>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-ghost" id="googleBtn">Entrar com Google</button>
+        </div>
+        <p class="hint">Login com Google em breve.</p>
+        <p class="hint" id="authMsg"></p>
+      </div>
+      <div id="authLoggedIn" style="display:none">
+        <p><b id="authEmailView"></b></p>
+        <p class="muted" id="authStatusView"></p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-outline btn-sm" id="syncBtn">⬆️ Sincronizar registros deste aparelho</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="logoutBtn">Sair</button>
+        </div>
+        <p class="hint">A sincronização envia para a nuvem os registros deste aparelho que ainda não estão lá (começando privados), com as fotos.</p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-outline btn-sm" id="testConnBtn">🔌 Testar conexão</button>
+        </div>
+        <p class="hint" id="connMsg"></p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-danger btn-sm" id="deleteAccountBtn">Apagar minha conta e todos os meus dados</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Seus dados</h3>
+      <p class="muted">Sem login, tudo fica guardado neste aparelho (navegador). Se apagar os dados do navegador, os registros se perdem — faça backup exportando. Com login, seus registros também ficam guardados na nuvem.</p>
+      <div class="btn-row">
+        <button type="button" class="btn btn-outline btn-sm" id="exportBtn">⬇️ Exportar meus dados</button>
+        <button type="button" class="btn btn-outline btn-sm" id="importBtn">⬆️ Importar backup</button>
+      </div>
+      <input type="file" id="importInput" class="photo-input" accept="application/json">
+      <div class="btn-row">
+        <button type="button" class="btn btn-danger btn-sm" id="wipeBtn">Apagar todos os meus dados</button>
+      </div>
+    </div>
+  </section>
 </main>
 
 <nav>
@@ -531,6 +540,9 @@ nav{
     </button>
     <button type="button" class="nav-btn" data-screen="perfil">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-5.5 8-5.5s6.5 1.5 8 5.5"/></svg>Perfil
+    </button>
+    <button type="button" class="nav-btn" data-screen="config">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Config
     </button>
   </div>
 </nav>
