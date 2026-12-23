@@ -1,11 +1,31 @@
 'use strict';
-/* App de Aves — PWA pessoal (sem servidor).
-   Dados no aparelho: localStorage (perfil + registros) e IndexedDB (fotos). */
+/* App de Aves — PWA com servidor (Supabase).
+   Sem login: dados no aparelho (localStorage + IndexedDB), como antes.
+   Com login: registros, perfil, feed, seguir, curtidas e comentários vão
+   para o Supabase (projeto app-de-aves). A chave abaixo é a chave pública
+   "anon" do projeto — pública por desenho, vai embutida no app.
+   NUNCA colocar a chave service_role neste arquivo. */
 
 const TOTAL_SPECIES = 1971;
 const LS_RECORDS = 'aves_pwa_records_v1';
 const LS_PROFILE = 'aves_pwa_profile_v1';
+const LS_SYNC_MAP = 'aves_pwa_sync_map_v1';
 const NATAL = [-5.7936, -35.2056];
+
+const SUPABASE_URL = 'https://ljwzamnvfqbsfcnfuzhg.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imxqd3phbW52ZnFic2ZjbmZ1emhnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc5NzczMzksImV4cCI6MjExMzU1MzMzOX0.tbQS07QZTdvvN8FWzOKtEm-neO4_c_6tY8CQeERgvKk';
+const FEED_PAGE = 20;
+// Login com Google: false por enquanto (OAuth no Google Cloud pendente —
+// o Google pediu verificação por selfie e o Vinícius optou por lançar só
+// com e-mail). Para ligar: trocar para true e configurar o provedor Google
+// no Supabase (Auth → Providers → Google).
+const GOOGLE_LOGIN_ENABLED = false;
+
+let sb = null;            // cliente Supabase (null se o CDN não carregar)
+let cloudUser = null;     // usuário logado (null = modo local, só no aparelho)
+let cloudMode = false;
+let cloudProfile = null;  // linha da tabela profiles do usuário logado
+let myFollowing = new Set();
 
 /* ---------------- utils ---------------- */
 const $ = (s, el) => (el || document).querySelector(s);
@@ -22,7 +42,12 @@ const fmtDate = (iso) => {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('pt-BR');
 };
+const fmtDateTime = (ts) => {
+  if (!ts) return '';
+  return new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isRemotePhoto = (id) => typeof id === 'string' && /^https?:\/\//.test(id);
 
 let toastTimer = null;
 function toast(msg) {
@@ -33,7 +58,7 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
-/* ---------------- storage: records & profile ---------------- */
+/* ---------------- storage local: records & profile ---------------- */
 function loadJSON(key, fallback) {
   try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
   catch (e) { return fallback; }
@@ -43,10 +68,12 @@ function saveJSON(key, val) {
 }
 let records = loadJSON(LS_RECORDS, []);
 let profile = loadJSON(LS_PROFILE, { name: '', handle: '', city: '', bio: '', avatarId: '' });
-const saveRecords = () => saveJSON(LS_RECORDS, records);
+// No modo nuvem, `records` em memória são os dados do servidor — nunca
+// sobrescrever o backup local com eles.
+const saveRecords = () => { if (!cloudMode) saveJSON(LS_RECORDS, records); };
 const saveProfile = () => saveJSON(LS_PROFILE, profile);
 
-/* ---------------- storage: photos (IndexedDB) ---------------- */
+/* ---------------- storage local: fotos (IndexedDB) ---------------- */
 let idb = null;
 function idbOpen() {
   return new Promise((resolve) => {
@@ -86,6 +113,7 @@ function idbDelete(id) {
 const photoURLs = new Map();
 async function photoURL(photoId) {
   if (!photoId) return null;
+  if (isRemotePhoto(photoId)) return photoId; // foto da nuvem: URL pública direta
   if (photoURLs.has(photoId)) return photoURLs.get(photoId);
   const blob = await idbGet(photoId);
   if (!blob) return null;
@@ -127,6 +155,110 @@ function compressImage(file) {
     img.onerror = () => reject(new Error('img'));
     img.src = url;
   });
+}
+
+/* ---------------- Supabase: cliente, sessão e nuvem ---------------- */
+function initSupabase() {
+  if (typeof window.supabase === 'undefined' || !window.supabase.createClient) {
+    console.warn('Supabase JS não carregou (CDN). O app continua no modo local.');
+    return;
+  }
+  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  sb.auth.onAuthStateChange((_event, sess) => { setSession(sess, false); });
+  sb.auth.getSession().then(({ data }) => setSession(data.session, true));
+}
+
+async function setSession(sess, force) {
+  const wasCloud = cloudMode;
+  cloudUser = sess && sess.user ? sess.user : null;
+  cloudMode = !!cloudUser;
+  if (cloudMode && (force || !wasCloud)) {
+    await loadCloudProfile();
+    await loadCloudRecords();
+    await loadMyFollowing();
+  } else if (!cloudMode) {
+    records = loadJSON(LS_RECORDS, []);
+    cloudProfile = null;
+    myFollowing = new Set();
+  }
+  updateAuthUI();
+  renderProgress();
+  if ($('#screen-lifers').classList.contains('active')) renderLifers();
+  if ($('#screen-perfil').classList.contains('active')) renderProfileView();
+  if ($('#screen-feed').classList.contains('active')) renderFeed(true);
+  if (wasCloud !== cloudMode) {
+    toast(cloudMode ? 'Conectado. Seus registros estão na nuvem.' : 'Você saiu. Mostrando os registros deste aparelho.');
+  }
+}
+
+function updateAuthUI() {
+  $('#publishRow').classList.toggle('show', cloudMode);
+  $('#authLoggedOut').style.display = cloudMode ? 'none' : 'block';
+  $('#authLoggedIn').style.display = cloudMode ? 'block' : 'none';
+  if (cloudMode && cloudUser) {
+    $('#authEmailView').textContent = cloudUser.email || '';
+    $('#authStatusView').textContent = 'Conta conectada — seus registros estão na nuvem.';
+  }
+}
+
+async function loadCloudProfile() {
+  const { data, error } = await sb.from('profiles').select('*').eq('id', cloudUser.id).maybeSingle();
+  if (error) { console.warn('perfil nuvem:', error.message); return; }
+  cloudProfile = data || null;
+  if (cloudProfile) {
+    // Espelha no perfil local para a tela de perfil não ficar vazia.
+    profile = {
+      name: cloudProfile.display_name || profile.name || '',
+      handle: cloudProfile.handle || profile.handle || '',
+      city: cloudProfile.city || profile.city || '',
+      bio: cloudProfile.bio || profile.bio || '',
+      avatarId: cloudProfile.avatar_url || profile.avatarId || ''
+    };
+    saveProfile();
+  }
+}
+
+async function loadCloudRecords() {
+  const { data, error } = await sb.from('sightings')
+    .select('*').eq('user_id', cloudUser.id)
+    .order('sighted_on', { ascending: false });
+  if (error) { toast('Não consegui carregar seus registros da nuvem.'); return; }
+  records = (data || []).map(cloudToLocal);
+}
+
+async function loadMyFollowing() {
+  const { data } = await sb.from('follows').select('following_id').eq('follower_id', cloudUser.id);
+  myFollowing = new Set((data || []).map((f) => f.following_id));
+}
+
+// Linha do banco -> formato usado pelo app (igual ao registro local).
+function cloudToLocal(r) {
+  return {
+    id: r.id, sci: r.sci, name: r.common_name, date: r.sighted_on,
+    location: r.location || '', lat: r.lat, lng: r.lng, notes: r.notes || '',
+    photoId: r.photo_url || null, // URL pública quando é foto da nuvem
+    createdAt: new Date(r.created_at).getTime(),
+    is_public: !!r.is_public, user_id: r.user_id
+  };
+}
+
+function storagePathFromUrl(url) {
+  const m = String(url || '').match(/\/storage\/v1\/object\/public\/photos\/(.+)$/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+async function uploadPhoto(blob, kind) {
+  const path = cloudUser.id + '/' + (kind || 'sightings') + '/' + uid() + '.jpg';
+  const { error } = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+  if (error) throw error;
+  const { data } = sb.storage.from('photos').getPublicUrl(path);
+  return { url: data.publicUrl, path };
+}
+
+async function deletePhotoByUrl(url) {
+  const path = storagePathFromUrl(url);
+  if (!path) return;
+  await sb.storage.from('photos').remove([path]);
 }
 
 /* ---------------- species catalog ---------------- */
@@ -176,6 +308,7 @@ function showScreen(name) {
   if (name === 'lifers') renderLifers();
   if (name === 'especies') renderCatalog();
   if (name === 'perfil') renderProfileView();
+  if (name === 'feed') renderFeed(true);
 }
 $$('.nav-btn').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.screen)));
 
@@ -387,6 +520,7 @@ function loadIntoForm(rec) {
   $('#regDate').value = rec.date || todayISO();
   $('#locInput').value = rec.location || '';
   $('#notesInput').value = rec.notes || '';
+  $('#publishCheck').checked = !!(cloudMode && rec.is_public);
   $('#regTitle').textContent = 'Editar avistamento';
   $('#saveBtn').textContent = 'Salvar alterações';
   $('#cancelEditBtn').style.display = 'block';
@@ -409,6 +543,7 @@ function clearForm() {
   $('#locInput').dataset.manual = '';
   $('#notesInput').value = '';
   $('#placeSearch').value = '';
+  $('#publishCheck').checked = false;
   $('#regTitle').textContent = 'Registrar avistamento';
   $('#saveBtn').textContent = 'Salvar registro';
   $('#cancelEditBtn').style.display = 'none';
@@ -430,8 +565,19 @@ $('#regForm').addEventListener('submit', async (e) => {
   const date = $('#regDate').value || todayISO();
   const location = $('#locInput').value.trim();
   const notes = $('#notesInput').value.trim();
+  const publish = cloudMode && $('#publishCheck').checked;
   let lat = null, lng = null;
   if (mapReady && marker) { const ll = marker.getLatLng(); lat = +ll.lat.toFixed(6); lng = +ll.lng.toFixed(6); }
+
+  if (cloudMode) {
+    const fields = { sci, name, date, location, notes, lat, lng, publish };
+    if (editingId) await cloudUpdateRecord(editingId, fields);
+    else await cloudCreateRecord(fields);
+    clearForm();
+    if (mapReady && marker) marker.setLatLng(NATAL);
+    showScreen('lifers');
+    return;
+  }
 
   let rec;
   if (editingId) {
@@ -442,7 +588,7 @@ $('#regForm').addEventListener('submit', async (e) => {
     if (pendingPhotoBlob) {
       const newId = uid();
       if (await idbPut(newId, pendingPhotoBlob)) {
-        if (rec.photoId) await idbDelete(rec.photoId);
+        if (rec.photoId && !isRemotePhoto(rec.photoId)) await idbDelete(rec.photoId);
         rec.photoId = newId;
       }
     }
@@ -463,6 +609,55 @@ $('#regForm').addEventListener('submit', async (e) => {
   if (mapReady && marker) marker.setLatLng(NATAL);
   showScreen('lifers');
 });
+
+/* --- nuvem: criar / atualizar registro --- */
+async function cloudCreateRecord(f) {
+  let photoUrl = null, photoPath = null;
+  if (pendingPhotoBlob) {
+    try { const up = await uploadPhoto(pendingPhotoBlob, 'sightings'); photoUrl = up.url; photoPath = up.path; }
+    catch (err) { toast('Não consegui enviar a foto. Registro salvo sem foto.'); }
+  }
+  const isLifer = !records.some((r) => r.sci === f.sci);
+  const { data, error } = await sb.from('sightings').insert({
+    user_id: cloudUser.id, sci: f.sci, common_name: f.name, sighted_on: f.date,
+    location: f.location || null, lat: f.lat, lng: f.lng, notes: f.notes || null,
+    photo_url: photoUrl, is_public: !!f.publish
+  }).select().single();
+  if (error || !data) {
+    toast('Não consegui salvar na nuvem.');
+    if (photoPath) await sb.storage.from('photos').remove([photoPath]);
+    return;
+  }
+  records.unshift(cloudToLocal(data));
+  renderProgress();
+  toast(isLifer ? '🎉 Lifer registrado: ' + cap(f.name) + '!' : 'Avistamento registrado na nuvem.' + (f.publish ? ' Publicado no feed.' : ''));
+}
+
+async function cloudUpdateRecord(id, f) {
+  const rec = records.find((r) => r.id === id);
+  if (!rec) { clearForm(); return; }
+  let photoUrl = rec.photoId && isRemotePhoto(rec.photoId) ? rec.photoId : null;
+  const oldPath = photoUrl ? storagePathFromUrl(photoUrl) : null;
+  let newPath = null;
+  if (pendingPhotoBlob) {
+    try { const up = await uploadPhoto(pendingPhotoBlob, 'sightings'); photoUrl = up.url; newPath = up.path; }
+    catch (err) { toast('Não consegui enviar a foto nova. Mantive a anterior.'); }
+  }
+  const { data, error } = await sb.from('sightings').update({
+    sci: f.sci, common_name: f.name, sighted_on: f.date,
+    location: f.location || null, lat: f.lat, lng: f.lng, notes: f.notes || null,
+    photo_url: photoUrl, is_public: !!f.publish
+  }).eq('id', id).eq('user_id', cloudUser.id).select().single();
+  if (error || !data) {
+    toast('Não consegui atualizar na nuvem.');
+    if (newPath) await sb.storage.from('photos').remove([newPath]);
+    return;
+  }
+  if (newPath && oldPath) await sb.storage.from('photos').remove([oldPath]);
+  Object.assign(rec, cloudToLocal(data));
+  renderProgress();
+  toast('Registro atualizado.' + (f.publish ? ' Publicado no feed.' : ''));
+}
 
 /* ---------------- lifers list & detail ---------------- */
 async function renderLifers() {
@@ -507,9 +702,13 @@ async function openSpeciesDetail(sci) {
       '<div class="rec-body"><b>' + esc(fmtDate(r.date)) + '</b>' +
       (r.location ? '<br>📍 ' + esc(r.location) : '') +
       (r.notes ? '<br>' + esc(r.notes) : '') +
+      (cloudMode ? '<br>' + (r.is_public
+        ? '<span class="badge b-reg">🌍 Público no feed</span>'
+        : '<span class="badge">🔒 Só eu</span>') : '') +
       '<div class="btn-row" style="margin-top:6px">' +
         '<button type="button" class="btn btn-ghost btn-sm" data-edit="' + r.id + '">Editar</button>' +
         '<button type="button" class="btn btn-danger btn-sm" data-del="' + r.id + '">Excluir</button>' +
+        (cloudMode ? '<button type="button" class="btn ' + (r.is_public ? 'btn-ghost' : 'btn-outline') + ' btn-sm" data-pub="' + r.id + '">' + (r.is_public ? '🔒 Tornar privado' : '🌍 Publicar') + '</button>' : '') +
       '</div></div></div>');
   }
   const hasCoords = all.some((r) => r.lat != null && r.lng != null);
@@ -528,12 +727,30 @@ async function openSpeciesDetail(sci) {
     const rec = records.find((r) => r.id === b.dataset.del);
     if (!rec) return;
     if (!confirm('Excluir este avistamento de ' + rec.name + ' (' + fmtDate(rec.date) + ')?')) return;
-    records = records.filter((r) => r.id !== rec.id);
-    if (rec.photoId) await idbDelete(rec.photoId);
-    saveRecords();
+    if (cloudMode) {
+      const { error } = await sb.from('sightings').delete().eq('id', rec.id);
+      if (error) { toast('Não consegui excluir na nuvem.'); return; }
+      if (rec.photoId && isRemotePhoto(rec.photoId)) await deletePhotoByUrl(rec.photoId);
+      records = records.filter((r) => r.id !== rec.id);
+    } else {
+      records = records.filter((r) => r.id !== rec.id);
+      if (rec.photoId && !isRemotePhoto(rec.photoId)) await idbDelete(rec.photoId);
+      saveRecords();
+    }
     closeModal();
     renderLifers(); renderProgress();
     toast('Avistamento excluído.');
+  }));
+  $$('#modalBody [data-pub]').forEach((b) => b.addEventListener('click', async () => {
+    const rec = records.find((r) => r.id === b.dataset.pub);
+    if (!rec) return;
+    const next = !rec.is_public;
+    const { error } = await sb.from('sightings').update({ is_public: next }).eq('id', rec.id).eq('user_id', cloudUser.id);
+    if (error) { toast('Não consegui mudar a privacidade.'); return; }
+    rec.is_public = next;
+    toast(next ? 'Publicado no feed. O local e o ponto no mapa ficam visíveis para quem te segue.' : 'Agora só você vê este registro.');
+    closeModal();
+    openSpeciesDetail(sci);
   }));
   const vm = $('#viewMapBtn');
   if (vm) vm.addEventListener('click', () => openSightingsMap(sci));
@@ -624,7 +841,320 @@ $$('#filterChips .chip').forEach((chip) => chip.addEventListener('click', () => 
   renderCatalog();
 }));
 
-/* ---------------- profile ---------------- */
+/* ---------------- feed ---------------- */
+let feedTab = 'following'; // 'following' | 'all'
+let feedItems = [];
+let feedOffset = 0;
+let feedDone = false;
+let feedLoading = false;
+
+function authorName(item) {
+  const a = item.author || {};
+  return a.display_name || (a.handle ? '@' + a.handle : 'Observador(a)');
+}
+function authorHandle(item) {
+  const a = item.author || {};
+  return a.handle ? '@' + a.handle : '';
+}
+
+function setFeedTabUI() {
+  $('#tabFollowing').classList.toggle('on', feedTab === 'following');
+  $('#tabAll').classList.toggle('on', feedTab === 'all');
+}
+$('#tabFollowing').addEventListener('click', () => { feedTab = 'following'; setFeedTabUI(); renderFeed(true); });
+$('#tabAll').addEventListener('click', () => { feedTab = 'all'; setFeedTabUI(); renderFeed(true); });
+$('#feedMoreBtn').addEventListener('click', async () => { await loadFeedPage(); renderFeedList(); });
+
+async function renderFeed(reset) {
+  if (reset) { feedOffset = 0; feedItems = []; feedDone = false; }
+  if (!sb) {
+    $('#feedList').innerHTML = '';
+    $('#feedEmpty').style.display = 'block';
+    $('#feedEmptyText').textContent = 'O feed precisa de conexão com o servidor. Verifique a internet e recarregue.';
+    $('#feedMoreBtn').style.display = 'none';
+    return;
+  }
+  if (feedTab === 'following' && !cloudUser) {
+    $('#feedList').innerHTML = '';
+    $('#feedEmpty').style.display = 'block';
+    $('#feedEmptyText').textContent = 'Entre com sua conta para ver o feed de quem você segue.';
+    $('#feedMoreBtn').style.display = 'none';
+    return;
+  }
+  await loadFeedPage();
+  renderFeedList();
+}
+
+async function loadFeedPage() {
+  if (feedLoading || feedDone || !sb) return;
+  feedLoading = true;
+  let q = sb.from('sightings')
+    .select('*, author:profiles!sightings_user_id_profiles_fkey(display_name, handle, avatar_url)')
+    .eq('is_public', true)
+    .order('created_at', { ascending: false })
+    .range(feedOffset, feedOffset + FEED_PAGE - 1);
+  if (feedTab === 'following') {
+    const ids = [...myFollowing];
+    if (cloudUser) ids.push(cloudUser.id);
+    if (!ids.length) { feedDone = true; feedLoading = false; return; }
+    q = q.in('user_id', ids);
+  }
+  const { data, error } = await q;
+  feedLoading = false;
+  if (error) { toast('Não consegui carregar o feed.'); return; }
+  const page = data || [];
+  if (page.length < FEED_PAGE) feedDone = true;
+  feedOffset += page.length;
+  const ids = page.map((s) => s.id);
+  let likeRows = [], commentRows = [];
+  if (ids.length) {
+    const lr = await sb.from('likes').select('sighting_id, user_id').in('sighting_id', ids);
+    likeRows = lr.data || [];
+    const cr = await sb.from('comments').select('sighting_id').in('sighting_id', ids);
+    commentRows = cr.data || [];
+  }
+  const likeCount = {}, likedByMe = new Set(), commentCount = {};
+  likeRows.forEach((l) => {
+    likeCount[l.sighting_id] = (likeCount[l.sighting_id] || 0) + 1;
+    if (cloudUser && l.user_id === cloudUser.id) likedByMe.add(l.sighting_id);
+  });
+  commentRows.forEach((c) => { commentCount[c.sighting_id] = (commentCount[c.sighting_id] || 0) + 1; });
+  page.forEach((s) => {
+    s._likeCount = likeCount[s.id] || 0;
+    s._likedByMe = likedByMe.has(s.id);
+    s._commentCount = commentCount[s.id] || 0;
+  });
+  feedItems = feedItems.concat(page);
+}
+
+function renderFeedList() {
+  const list = $('#feedList');
+  const empty = $('#feedEmpty');
+  if (!feedItems.length) {
+    list.innerHTML = '';
+    empty.style.display = 'block';
+    if (feedTab === 'following') $('#feedEmptyText').textContent = 'Ninguém que você segue publicou ainda. Busque observadores acima e siga alguns.';
+    else $('#feedEmptyText').textContent = 'Nenhuma publicação pública ainda. Seja a primeira pessoa a publicar um registro!';
+    $('#feedMoreBtn').style.display = 'none';
+    return;
+  }
+  empty.style.display = 'none';
+  list.innerHTML = feedItems.map((s) => {
+    const a = s.author || {};
+    const isMine = cloudUser && s.user_id === cloudUser.id;
+    return '<article class="feed-item" data-sid="' + s.id + '">' +
+      '<div class="feed-head" data-author="' + s.user_id + '">' +
+        '<div class="feed-avatar">' + (a.avatar_url ? '<img src="' + esc(a.avatar_url) + '" alt="">' : '🐦') + '</div>' +
+        '<div class="feed-who"><b>' + esc(authorName(s)) + '</b><span>' + esc(authorHandle(s)) + (authorHandle(s) ? ' • ' : '') + esc(fmtDateTime(s.created_at)) + '</span></div>' +
+        (isMine ? '<span class="badge b-reg">seu</span>' : '') +
+      '</div>' +
+      '<div class="sp-name">' + esc(cap(s.common_name)) + '</div>' +
+      '<div class="sp-sci"><i>' + esc(s.sci) + '</i></div>' +
+      (s.location ? '<div class="sp-meta">📍 ' + esc(s.location) + '</div>' : '') +
+      (s.photo_url ? '<div class="feed-photo"><img src="' + esc(s.photo_url) + '" alt="Foto de ' + esc(s.common_name) + '" loading="lazy"></div>' : '') +
+      (s.notes ? '<p>' + esc(s.notes) + '</p>' : '') +
+      '<div class="feed-actions">' +
+        '<button type="button" class="act-btn' + (s._likedByMe ? ' liked' : '') + '" data-like="' + s.id + '">♥ ' + s._likeCount + '</button>' +
+        '<button type="button" class="act-btn" data-comments="' + s.id + '">💬 ' + s._commentCount + '</button>' +
+        ((s.lat != null && s.lng != null) ? '<button type="button" class="act-btn" data-map="' + s.id + '">🗺️ Ver no mapa</button>' : '') +
+        (!isMine ? '<button type="button" class="act-btn" data-report="' + s.id + '">⚠️ Denunciar</button>' : '') +
+      '</div>' +
+    '</article>';
+  }).join('');
+  $('#feedMoreBtn').style.display = feedDone ? 'none' : 'block';
+  $$('#feedList [data-like]').forEach((b) => b.addEventListener('click', () => toggleLike(b.dataset.like, b)));
+  $$('#feedList [data-comments]').forEach((b) => b.addEventListener('click', () => openComments(b.dataset.comments)));
+  $$('#feedList [data-map]').forEach((b) => b.addEventListener('click', () => {
+    const item = feedItems.find((s) => s.id === b.dataset.map);
+    if (item) openFeedMap(item);
+  }));
+  $$('#feedList [data-report]').forEach((b) => b.addEventListener('click', () => reportSighting(b.dataset.report)));
+  $$('#feedList [data-author]').forEach((el) => el.addEventListener('click', () => openUserProfile(el.dataset.author)));
+}
+
+function openFeedMap(item) {
+  openModal('<h3>' + esc(cap(item.common_name)) + '</h3><p class="muted">📍 ' + esc(item.location || '') + ' • ' + esc(fmtDate(item.sighted_on)) + ' • por ' + esc(authorName(item)) + '</p><div class="map-modal"><div id="modalMap" style="height:340px"></div></div>');
+  setTimeout(() => {
+    if (typeof L === 'undefined') { $('#modalBody').innerHTML += '<p class="muted">O mapa não carregou (sem conexão?).</p>'; return; }
+    const m = L.map('modalMap').setView([item.lat, item.lng], 13);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(m);
+    L.marker([item.lat, item.lng]).addTo(m);
+    setTimeout(() => m.invalidateSize(), 80);
+  }, 60);
+}
+
+async function toggleLike(sightingId, btn) {
+  if (!cloudUser) { toast('Entre com sua conta para curtir.'); showScreen('perfil'); return; }
+  const item = feedItems.find((s) => s.id === sightingId);
+  if (!item) return;
+  btn.disabled = true;
+  if (item._likedByMe) {
+    const { error } = await sb.from('likes').delete().eq('user_id', cloudUser.id).eq('sighting_id', sightingId);
+    if (!error) { item._likedByMe = false; item._likeCount = Math.max(0, item._likeCount - 1); }
+  } else {
+    const { error } = await sb.from('likes').insert({ user_id: cloudUser.id, sighting_id: sightingId });
+    if (error) { toast('Não consegui curtir.'); btn.disabled = false; return; }
+    item._likedByMe = true; item._likeCount += 1;
+  }
+  btn.disabled = false;
+  renderFeedList();
+}
+
+async function reportSighting(sightingId) {
+  if (!cloudUser) { toast('Entre com sua conta para denunciar.'); showScreen('perfil'); return; }
+  if (!confirm('Denunciar esta publicação para moderação?')) return;
+  const { error } = await sb.from('reports').insert({ reporter_id: cloudUser.id, sighting_id: sightingId, reason: 'Denúncia pelo app' });
+  if (error) { toast('Não consegui enviar a denúncia.'); return; }
+  toast('Denúncia enviada. Obrigado.');
+}
+
+/* ---------------- comentários ---------------- */
+async function openComments(sightingId) {
+  const item = feedItems.find((s) => s.id === sightingId);
+  if (!item) return;
+  openModal('<h3>Comentários</h3><p class="muted">' + esc(cap(item.common_name)) + ' • ' + esc(authorName(item)) + '</p>' +
+    '<div id="commentsList"><p class="muted">Carregando…</p></div>' +
+    (cloudUser
+      ? '<div class="search-row" style="margin-top:12px"><input type="text" id="commentInput" placeholder="Escrever um comentário…" maxlength="500"><button type="button" class="btn btn-primary btn-sm" id="commentSendBtn">Enviar</button></div>'
+      : '<p class="muted">Entre com sua conta para comentar.</p>'));
+  await loadComments(sightingId);
+  const send = $('#commentSendBtn');
+  if (send) {
+    const doSend = async () => {
+      const body = $('#commentInput').value.trim();
+      if (!body) return;
+      const { error } = await sb.from('comments').insert({ sighting_id: sightingId, user_id: cloudUser.id, body });
+      if (error) { toast('Não consegui comentar.'); return; }
+      item._commentCount += 1;
+      await loadComments(sightingId);
+      renderFeedList();
+    };
+    send.addEventListener('click', doSend);
+    $('#commentInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSend(); } });
+  }
+}
+
+async function loadComments(sightingId) {
+  const { data, error } = await sb.from('comments')
+    .select('*, author:profiles!comments_user_id_profiles_fkey(display_name, handle, avatar_url)')
+    .eq('sighting_id', sightingId).order('created_at', { ascending: true });
+  const box = $('#commentsList');
+  if (!box) return;
+  if (error || !data || !data.length) { box.innerHTML = '<p class="muted">Nenhum comentário ainda.</p>'; return; }
+  box.innerHTML = data.map((c) => {
+    const mine = cloudUser && c.user_id === cloudUser.id;
+    const item = feedItems.find((s) => s.id === sightingId);
+    const owner = item && cloudUser && item.user_id === cloudUser.id;
+    return '<div class="comment-row">' +
+      '<div class="feed-avatar" style="width:32px;height:32px;flex-basis:32px;font-size:15px">' + (c.author && c.author.avatar_url ? '<img src="' + esc(c.author.avatar_url) + '" alt="">' : '🐦') + '</div>' +
+      '<div class="comment-body"><b>' + esc(authorName(c)) + '</b> <span class="muted">' + esc(fmtDateTime(c.created_at)) + '</span><br>' + esc(c.body) +
+      ((mine || owner) ? ' <button type="button" class="btn btn-danger btn-sm" data-del-comment="' + c.id + '">Excluir</button>' : '') +
+      '</div></div>';
+  }).join('');
+  $$('#commentsList [data-del-comment]').forEach((b) => b.addEventListener('click', async () => {
+    await sb.from('comments').delete().eq('id', b.dataset.delComment);
+    const item = feedItems.find((s) => s.id === sightingId);
+    if (item) item._commentCount = Math.max(0, item._commentCount - 1);
+    await loadComments(sightingId);
+    renderFeedList();
+  }));
+}
+
+/* ---------------- buscar observadores, seguir, bloquear ---------------- */
+let userSearchTimer = null;
+$('#userSearch').addEventListener('input', (e) => {
+  clearTimeout(userSearchTimer);
+  userSearchTimer = setTimeout(() => searchUsers(e.target.value.trim()), 350);
+});
+
+async function searchUsers(q) {
+  const box = $('#userResults');
+  if (!sb) { box.innerHTML = ''; return; }
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  const clean = q.replace(/[%(),."\\]/g, '');
+  const { data, error } = await sb.from('profiles')
+    .select('id, display_name, handle, city, avatar_url')
+    .or('display_name.ilike.%' + clean + '%,handle.ilike.%' + clean + '%')
+    .limit(10);
+  if (error || !data || !data.length) { box.innerHTML = '<p class="muted">Nenhum observador encontrado.</p>'; return; }
+  box.innerHTML = data.map((u) => {
+    const isMe = cloudUser && u.id === cloudUser.id;
+    const following = myFollowing.has(u.id);
+    return '<div class="sp-item" data-uid="' + u.id + '">' +
+      '<div class="sp-thumb" style="border-radius:50%">' + (u.avatar_url ? '<img src="' + esc(u.avatar_url) + '" alt="">' : '🐦') + '</div>' +
+      '<div class="sp-body"><div class="sp-name">' + esc(u.display_name || 'Observador(a)') + '</div>' +
+      '<div class="sp-sci">' + (u.handle ? '@' + esc(u.handle) + ' • ' : '') + esc(u.city || '') + '</div></div>' +
+      (isMe ? '' : '<button type="button" class="btn ' + (following ? 'btn-ghost' : 'btn-outline') + ' btn-sm" data-follow="' + u.id + '">' + (following ? 'Seguindo ✓' : 'Seguir') + '</button>') +
+      '</div>';
+  }).join('');
+  $$('#userResults [data-follow]').forEach((b) => b.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    await toggleFollow(b.dataset.follow);
+    searchUsers($('#userSearch').value.trim());
+  }));
+  $$('#userResults .sp-item').forEach((el) => el.addEventListener('click', () => openUserProfile(el.dataset.uid)));
+}
+
+async function toggleFollow(uid) {
+  if (!cloudUser) { toast('Entre com sua conta para seguir.'); showScreen('perfil'); return; }
+  if (myFollowing.has(uid)) {
+    const { error } = await sb.from('follows').delete().eq('follower_id', cloudUser.id).eq('following_id', uid);
+    if (!error) myFollowing.delete(uid);
+  } else {
+    const { error } = await sb.from('follows').insert({ follower_id: cloudUser.id, following_id: uid });
+    if (error) {
+      toast(error.message && /bloqueado/i.test(error.message) ? 'Você foi bloqueado por este perfil.' : 'Não consegui seguir.');
+      return;
+    }
+    myFollowing.add(uid);
+  }
+  if ($('#screen-feed').classList.contains('active') && feedTab === 'following') renderFeed(true);
+}
+
+async function openUserProfile(uid) {
+  if (!sb) return;
+  const { data: prof } = await sb.from('profiles').select('*').eq('id', uid).maybeSingle();
+  if (!prof) { toast('Perfil não encontrado.'); return; }
+  const [followersRes, followingRes, pubsRes] = await Promise.all([
+    sb.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', uid),
+    sb.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', uid),
+    sb.from('sightings').select('id, common_name, sci, sighted_on, location, photo_url').eq('user_id', uid).eq('is_public', true).order('sighted_on', { ascending: false }).limit(20)
+  ]);
+  const isMe = cloudUser && uid === cloudUser.id;
+  const following = myFollowing.has(uid);
+  const pubs = pubsRes.data || [];
+  openModal(
+    '<div class="avatar-wrap"><div class="avatar">' + (prof.avatar_url ? '<img src="' + esc(prof.avatar_url) + '" alt="">' : '🐦') + '</div>' +
+    '<div class="who"><b>' + esc(prof.display_name || 'Observador(a)') + '</b><span>' + (prof.handle ? '@' + esc(prof.handle) + '<br>' : '') + esc(prof.city || '') + '</span></div></div>' +
+    (prof.bio ? '<p>' + esc(prof.bio) + '</p>' : '') +
+    '<p class="muted">' + (followersRes.count || 0) + ' seguidores • ' + (followingRes.count || 0) + ' seguindo • ' + pubs.length + ' publicações</p>' +
+    (!isMe && cloudUser ? '<div class="btn-row"><button type="button" class="btn ' + (following ? 'btn-ghost' : 'btn-primary') + ' btn-sm" id="upFollowBtn">' + (following ? 'Seguindo ✓' : 'Seguir') + '</button>' +
+    '<button type="button" class="btn btn-danger btn-sm" id="upBlockBtn">Bloquear</button></div>' : '') +
+    (pubs.length
+      ? pubs.map((p) => '<div class="rec-row"><div class="rec-thumb">' + (p.photo_url ? '<img src="' + esc(p.photo_url) + '" alt="">' : '🐦') + '</div><div class="rec-body"><b>' + esc(cap(p.common_name)) + '</b><br><span class="muted"><i>' + esc(p.sci) + '</i> • ' + esc(fmtDate(p.sighted_on)) + (p.location ? ' • 📍 ' + esc(p.location) : '') + '</span></div></div>').join('')
+      : '<p class="muted">Nenhuma publicação pública.</p>')
+  );
+  const fb = $('#upFollowBtn');
+  if (fb) fb.addEventListener('click', async () => {
+    await toggleFollow(uid);
+    closeModal();
+    openUserProfile(uid);
+  });
+  const bb = $('#upBlockBtn');
+  if (bb) bb.addEventListener('click', async () => {
+    if (!confirm('Bloquear este perfil? Você não verá mais as publicações dele, e ele não verá as suas.')) return;
+    const { error } = await sb.from('blocks').insert({ blocker_id: cloudUser.id, blocked_id: uid });
+    if (error) { toast('Não consegui bloquear.'); return; }
+    myFollowing.delete(uid);
+    await sb.from('follows').delete().eq('follower_id', cloudUser.id).eq('following_id', uid);
+    await sb.from('follows').delete().eq('follower_id', uid).eq('following_id', cloudUser.id);
+    closeModal();
+    toast('Perfil bloqueado.');
+    if ($('#screen-feed').classList.contains('active')) renderFeed(true);
+  });
+}
+
+/* ---------------- perfil & conta ---------------- */
 async function renderProfileView() {
   renderProgress();
   $('#pfNameView').textContent = profile.name || 'Observador(a)';
@@ -654,13 +1184,41 @@ $('#pfPhotoInput').addEventListener('change', async (e) => {
 $('#pfForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   profile.name = $('#pfName').value.trim();
-  profile.handle = $('#pfHandle').value.trim().replace(/^@/, '');
+  profile.handle = $('#pfHandle').value.trim().replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
   profile.city = $('#pfCity').value.trim();
   profile.bio = $('#pfBio').value.trim();
+  if (cloudMode && sb) {
+    const payload = {
+      display_name: profile.name || null,
+      handle: profile.handle || null,
+      city: profile.city || null,
+      bio: profile.bio || null
+    };
+    if (pendingAvatarBlob) {
+      try {
+        const up = await uploadPhoto(pendingAvatarBlob, 'avatar');
+        payload.avatar_url = up.url;
+        if (cloudProfile && cloudProfile.avatar_url) await deletePhotoByUrl(cloudProfile.avatar_url);
+      } catch (err) { toast('Não consegui enviar a foto de perfil.'); }
+    }
+    const { data, error } = await sb.from('profiles').update(payload).eq('id', cloudUser.id).select().single();
+    if (error) {
+      if (error.code === '23505') { toast('Esse @ já está em uso. Escolha outro.'); return; }
+      toast('Não consegui salvar o perfil na nuvem.');
+      return;
+    }
+    cloudProfile = data;
+    profile.avatarId = data.avatar_url || '';
+    pendingAvatarBlob = null;
+    saveProfile();
+    renderProfileView();
+    toast('Perfil salvo na nuvem.');
+    return;
+  }
   if (pendingAvatarBlob) {
     const id = uid();
     if (await idbPut(id, pendingAvatarBlob)) {
-      if (profile.avatarId) await idbDelete(profile.avatarId);
+      if (profile.avatarId && !isRemotePhoto(profile.avatarId)) await idbDelete(profile.avatarId);
       profile.avatarId = id;
     }
     pendingAvatarBlob = null;
@@ -670,16 +1228,137 @@ $('#pfForm').addEventListener('submit', async (e) => {
   toast('Perfil salvo.');
 });
 
-/* --- export / import / wipe --- */
+/* --- autenticação --- */
+function authErrorText(error) {
+  const m = (error.message || '').toLowerCase();
+  if (m.includes('invalid login credentials')) return 'e-mail ou senha incorretos.';
+  if (m.includes('email not confirmed')) return 'confirme seu e-mail antes de entrar (veja a caixa de entrada).';
+  if (m.includes('user already registered')) return 'já existe uma conta com esse e-mail. Tente entrar.';
+  if (m.includes('password should be at least')) return 'a senha precisa de 6 caracteres ou mais.';
+  return error.message || 'erro desconhecido.';
+}
+$('#loginBtn').addEventListener('click', async () => {
+  if (!sb) { toast('Sem conexão com o servidor. Verifique a internet.'); return; }
+  const email = $('#authEmail').value.trim();
+  const pass = $('#authPass').value;
+  if (!email || pass.length < 6) { $('#authMsg').textContent = 'Informe o e-mail e uma senha com 6 caracteres ou mais.'; return; }
+  $('#authMsg').textContent = 'Entrando…';
+  const { error } = await sb.auth.signInWithPassword({ email, password: pass });
+  if (error) { $('#authMsg').textContent = 'Não consegui entrar: ' + authErrorText(error); return; }
+  $('#authMsg').textContent = '';
+});
+$('#signupBtn').addEventListener('click', async () => {
+  if (!sb) { toast('Sem conexão com o servidor. Verifique a internet.'); return; }
+  const email = $('#authEmail').value.trim();
+  const pass = $('#authPass').value;
+  if (!email || pass.length < 6) { $('#authMsg').textContent = 'Informe o e-mail e uma senha com 6 caracteres ou mais.'; return; }
+  $('#authMsg').textContent = 'Criando conta…';
+  const { data, error } = await sb.auth.signUp({ email, password: pass });
+  if (error) { $('#authMsg').textContent = 'Não consegui criar a conta: ' + authErrorText(error); return; }
+  if (data.session) { $('#authMsg').textContent = ''; toast('Conta criada! Bem-vindo(a) ao App de Aves.'); }
+  else { $('#authMsg').textContent = 'Conta criada! Verifique seu e-mail para confirmar e depois entre.'; }
+});
+if (!GOOGLE_LOGIN_ENABLED) { const gb = $('#googleBtn'); if (gb) gb.style.display = 'none'; }
+$('#googleBtn').addEventListener('click', async () => {
+  if (!sb) { toast('Sem conexão com o servidor. Verifique a internet.'); return; }
+  const { error } = await sb.auth.signInWithOAuth({
+    provider: 'google',
+    options: { redirectTo: location.origin + location.pathname }
+  });
+  if (error) toast('Não consegui abrir o login com Google.');
+});
+$('#logoutBtn').addEventListener('click', async () => {
+  if (!sb) return;
+  await sb.auth.signOut();
+});
+
+/* --- sincronizar registros deste aparelho com a nuvem --- */
+$('#syncBtn').addEventListener('click', syncLocalToCloud);
+async function syncLocalToCloud() {
+  if (!cloudMode) { toast('Entre com sua conta para sincronizar.'); return; }
+  const btn = $('#syncBtn');
+  btn.disabled = true;
+  btn.textContent = 'Sincronizando…';
+  try {
+    // Perfil: preenche na nuvem os campos vazios com os dados deste aparelho.
+    if (cloudProfile) {
+      const patch = {};
+      if (!cloudProfile.display_name && profile.name) patch.display_name = profile.name;
+      if (!cloudProfile.handle && profile.handle) patch.handle = profile.handle;
+      if (!cloudProfile.city && profile.city) patch.city = profile.city;
+      if (!cloudProfile.bio && profile.bio) patch.bio = profile.bio;
+      if (Object.keys(patch).length) {
+        const { data } = await sb.from('profiles').update(patch).eq('id', cloudUser.id).select().single();
+        if (data) cloudProfile = data;
+      }
+    }
+    const local = loadJSON(LS_RECORDS, []);
+    const map = loadJSON(LS_SYNC_MAP, {});
+    let sent = 0, skipped = 0, failed = 0;
+    for (const r of local) {
+      if (map[r.id]) { skipped++; continue; }
+      let photoUrl = null;
+      if (r.photoId && !isRemotePhoto(r.photoId)) {
+        const blob = await idbGet(r.photoId);
+        if (blob) {
+          try { photoUrl = (await uploadPhoto(blob, 'sightings')).url; }
+          catch (e) { /* segue sem foto */ }
+        }
+      }
+      const { data, error } = await sb.from('sightings').insert({
+        user_id: cloudUser.id, sci: r.sci, common_name: r.name,
+        sighted_on: r.date, location: r.location || null,
+        lat: r.lat ?? null, lng: r.lng ?? null, notes: r.notes || null,
+        photo_url: photoUrl, is_public: false, // migração sempre privada; ele publica o que quiser
+        created_at: new Date(r.createdAt || Date.now()).toISOString()
+      }).select('id').single();
+      if (error || !data) { failed++; continue; }
+      map[r.id] = data.id;
+      sent++;
+    }
+    saveJSON(LS_SYNC_MAP, map);
+    await loadCloudRecords();
+    renderProgress(); renderLifers();
+    toast('Sincronização pronta: ' + sent + ' enviado(s)' +
+      (skipped ? ', ' + skipped + ' já estavam na nuvem' : '') +
+      (failed ? ', ' + failed + ' falharam' : '') + '.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '⬆️ Sincronizar registros deste aparelho';
+  }
+}
+
+/* --- apagar a própria conta (LGPD) --- */
+$('#deleteAccountBtn').addEventListener('click', async () => {
+  if (!cloudMode) return;
+  if (!confirm('Apagar sua conta e TODOS os seus dados (perfil, registros, fotos, curtidas e comentários)? Isso não pode ser desfeito.')) return;
+  if (!confirm('Tem certeza? Seus registros na nuvem serão apagados para sempre.')) return;
+  const { data: mine } = await sb.from('sightings').select('photo_url').eq('user_id', cloudUser.id);
+  const paths = (mine || []).map((r) => storagePathFromUrl(r.photo_url)).filter(Boolean);
+  if (paths.length) await sb.storage.from('photos').remove(paths);
+  if (cloudProfile && cloudProfile.avatar_url) await deletePhotoByUrl(cloudProfile.avatar_url);
+  const { error } = await sb.rpc('delete_own_account');
+  if (error) { toast('Não consegui apagar a conta. Tente de novo.'); return; }
+  await sb.auth.signOut();
+  toast('Conta apagada.');
+});
+
+/* --- export / import / wipe (dados deste aparelho) --- */
 $('#exportBtn').addEventListener('click', async () => {
   const photos = {};
   for (const r of records) {
-    if (r.photoId) {
+    if (!r.photoId) continue;
+    if (isRemotePhoto(r.photoId)) {
+      try {
+        const res = await fetch(r.photoId);
+        if (res.ok) photos[r.photoId] = await blobToDataURL(await res.blob());
+      } catch (e) { /* foto da nuvem indisponível offline: segue sem ela */ }
+    } else {
       const blob = await idbGet(r.photoId);
       if (blob) photos[r.photoId] = await blobToDataURL(blob);
     }
   }
-  if (profile.avatarId) {
+  if (profile.avatarId && !isRemotePhoto(profile.avatarId)) {
     const blob = await idbGet(profile.avatarId);
     if (blob) photos[profile.avatarId] = await blobToDataURL(blob);
   }
@@ -696,6 +1375,11 @@ $('#importBtn').addEventListener('click', () => $('#importInput').click());
 $('#importInput').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
+  if (cloudMode) {
+    toast('Você está conectado: saia da conta para importar um backup neste aparelho, depois sincronize.');
+    e.target.value = '';
+    return;
+  }
   try {
     const data = JSON.parse(await file.text());
     if (!data || !Array.isArray(data.records)) throw new Error('formato');
@@ -713,12 +1397,17 @@ $('#importInput').addEventListener('change', async (e) => {
   e.target.value = '';
 });
 $('#wipeBtn').addEventListener('click', async () => {
+  if (cloudMode) {
+    toast('Você está conectado: este botão só apaga os dados deste aparelho, não os da nuvem. Para apagar tudo, use "Apagar minha conta".');
+    return;
+  }
   if (!confirm('Apagar TODOS os seus dados deste aparelho (perfil, registros e fotos)? Isso não pode ser desfeito.')) return;
-  for (const r of records) if (r.photoId) await idbDelete(r.photoId);
-  if (profile.avatarId) await idbDelete(profile.avatarId);
+  for (const r of records) if (r.photoId && !isRemotePhoto(r.photoId)) await idbDelete(r.photoId);
+  if (profile.avatarId && !isRemotePhoto(profile.avatarId)) await idbDelete(profile.avatarId);
   records = [];
   profile = { name: '', handle: '', city: '', bio: '', avatarId: '' };
   saveRecords(); saveProfile();
+  try { localStorage.removeItem(LS_SYNC_MAP); } catch (e) { /* ok */ }
   renderProgress(); renderLifers(); renderProfileView();
   toast('Todos os dados foram apagados.');
 });
@@ -747,6 +1436,8 @@ if ('serviceWorker' in navigator) {
 (async function init() {
   idb = await idbOpen();
   $('#regDate').value = todayISO();
+  initSupabase();
+  updateAuthUI();
   renderProgress();
   renderLifers();
   renderProfileView();

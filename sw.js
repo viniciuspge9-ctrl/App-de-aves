@@ -1,5 +1,5 @@
-/* App de Aves — service worker (PWA pessoal, tudo estático) */
-const CACHE = 'app-de-aves-v1';
+/* App de Aves — service worker (PWA com servidor) */
+const CACHE = 'app-de-aves-v2';
 const SHELL = [
   './',
   './index.html',
@@ -60,8 +60,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // CDN do Leaflet: stale-while-revalidate.
-  if (url.hostname.includes('unpkg.com')) {
+  // CDN do Leaflet e do Supabase JS: stale-while-revalidate.
+  if (url.hostname.includes('unpkg.com') || url.hostname.includes('cdn.jsdelivr.net')) {
     event.respondWith(
       caches.open(CACHE).then(async (cache) => {
         const hit = await cache.match(req);
