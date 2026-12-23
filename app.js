@@ -212,6 +212,7 @@ async function setSession(sess, force) {
   cloudUser = sess && sess.user ? sess.user : null;
   cloudMode = !!cloudUser;
   if (cloudMode && (force || !wasCloud)) {
+    limparFormPerfil();
     localRecords = loadJSON(LS_RECORDS, []);
     await loadCloudProfile();
     await loadCloudRecords();
@@ -221,6 +222,7 @@ async function setSession(sess, force) {
     localRecords = loadJSON(LS_RECORDS, []);
     records = localRecords;
     cloudProfile = null;
+    limparFormPerfil();
     myFollowing = new Set();
     // Acabou de sair de uma conta: limpar a senha do formulário (o e-mail
     // fica, para entrar de novo sem redigitar).
@@ -1267,17 +1269,26 @@ async function openUserProfile(uid) {
 }
 
 /* ---------------- perfil & conta ---------------- */
+function limparFormPerfil() {
+  pendingAvatarBlob = null;
+  $('#pfPhotoInput').value = '';
+  const p = $('#pfPhotoPreview');
+  p.removeAttribute('src');
+  p.style.display = 'none';
+}
+
 async function renderProfileView() {
   renderProgress();
   // Logado: mostra o perfil da CONTA. Deslogado: o perfil DESTE APARELHO.
   // Nunca misturar os dois — misturar deixava os dados da conta anterior
   // na tela depois de sair (nome, @, cidade e foto ficavam visíveis).
-  const v = cloudMode && cloudProfile ? {
-    name: cloudProfile.display_name || '',
-    handle: cloudProfile.handle || '',
-    city: cloudProfile.city || '',
-    bio: cloudProfile.bio || '',
-    avatarUrl: cloudProfile.avatar_url || ''
+  const cp = cloudProfile || {};
+  const v = cloudMode ? {
+    name: cp.display_name || '',
+    handle: cp.handle || '',
+    city: cp.city || '',
+    bio: cp.bio || '',
+    avatarUrl: cp.avatar_url || ''
   } : {
     name: profile.name || '',
     handle: profile.handle || '',
@@ -1313,6 +1324,10 @@ $('#pfPhotoInput').addEventListener('change', async (e) => {
 });
 $('#pfForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (cloudMode && !cloudProfile) {
+    toast('Perfil ainda não carregou. Tente de novo.');
+    return;
+  }
   const name = $('#pfName').value.trim();
   const handle = $('#pfHandle').value.trim().replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
   const city = $('#pfCity').value.trim();
