@@ -1,5 +1,5 @@
 /* App de Aves — service worker (PWA com servidor) */
-const CACHE = 'app-de-aves-v2';
+const CACHE = 'app-de-aves-v3'; // v3: correção da sincronização/publicação (v2 engolia erros e escondia registros locais)
 const SHELL = [
   './',
   './index.html',

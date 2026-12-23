@@ -50,12 +50,25 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const isRemotePhoto = (id) => typeof id === 'string' && /^https?:\/\//.test(id);
 
 let toastTimer = null;
-function toast(msg) {
+function toast(msg, ms) {
   const t = $('#toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms || 2600);
+}
+// Mensagem curta e segura de um erro do Supabase (sem tokens ou senhas).
+function sbErrorText(error) {
+  if (!error) return 'erro desconhecido.';
+  const m = String(error.message || '').trim();
+  const code = error.code ? ' (' + error.code + ')' : '';
+  const text = (m || 'erro desconhecido.') + code;
+  return text.length > 180 ? text.slice(0, 177) + '…' : text;
+}
+// Aviso de erro que mostra o motivo real e registra o erro completo no console.
+function toastErr(prefix, error) {
+  console.error('[supabase] ' + prefix + ':', error);
+  toast(prefix + ': ' + sbErrorText(error), 6000);
 }
 
 /* ---------------- storage local: records & profile ---------------- */
@@ -66,11 +79,26 @@ function loadJSON(key, fallback) {
 function saveJSON(key, val) {
   try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { toast('Não foi possível salvar (armazenamento cheio?)'); }
 }
-let records = loadJSON(LS_RECORDS, []);
+let localRecords = loadJSON(LS_RECORDS, []);
+let records = localRecords; // sem login, os dois apontam para o mesmo array
+let cloudList = []; // linhas da tabela sightings, formato do banco
 let profile = loadJSON(LS_PROFILE, { name: '', handle: '', city: '', bio: '', avatarId: '' });
-// No modo nuvem, `records` em memória são os dados do servidor — nunca
-// sobrescrever o backup local com eles.
-const saveRecords = () => { if (!cloudMode) saveJSON(LS_RECORDS, records); };
+// Persiste a lista de registros DESTE APARELHO (sincronizados ou não).
+function saveLocalRecords() { saveJSON(LS_RECORDS, localRecords); }
+// Compat: em modo local, records e localRecords são o mesmo array; em modo
+// nuvem, saveRecords não toca no backup local (os registros já sincronizados
+// vivem na nuvem e os locais continuam em localRecords).
+const saveRecords = () => { if (!cloudMode) { localRecords = records; saveLocalRecords(); } };
+// Junta nuvem + locais ainda não sincronizados (marcados com _local).
+// Um registro sincronizado aparece uma só vez, como registro da nuvem.
+function rebuildRecords() {
+  const map = loadJSON(LS_SYNC_MAP, {});
+  const merged = cloudList.map(cloudToLocal).concat(
+    localRecords.filter((r) => !map[r.id]).map((r) => Object.assign({}, r, { _local: true }))
+  );
+  merged.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (b.createdAt || 0) - (a.createdAt || 0)));
+  records = merged;
+}
 const saveProfile = () => saveJSON(LS_PROFILE, profile);
 
 /* ---------------- storage local: fotos (IndexedDB) ---------------- */
@@ -173,11 +201,14 @@ async function setSession(sess, force) {
   cloudUser = sess && sess.user ? sess.user : null;
   cloudMode = !!cloudUser;
   if (cloudMode && (force || !wasCloud)) {
+    localRecords = loadJSON(LS_RECORDS, []);
     await loadCloudProfile();
     await loadCloudRecords();
     await loadMyFollowing();
   } else if (!cloudMode) {
-    records = loadJSON(LS_RECORDS, []);
+    cloudList = [];
+    localRecords = loadJSON(LS_RECORDS, []);
+    records = localRecords;
     cloudProfile = null;
     myFollowing = new Set();
   }
@@ -222,12 +253,19 @@ async function loadCloudRecords() {
   const { data, error } = await sb.from('sightings')
     .select('*').eq('user_id', cloudUser.id)
     .order('sighted_on', { ascending: false });
-  if (error) { toast('Não consegui carregar seus registros da nuvem.'); return; }
-  records = (data || []).map(cloudToLocal);
+  if (error) {
+    toastErr('Não consegui carregar seus registros da nuvem', error);
+    cloudList = [];
+  } else {
+    cloudList = data || [];
+  }
+  // Mesmo com erro na nuvem, os registros deste aparelho continuam visíveis.
+  rebuildRecords();
 }
 
 async function loadMyFollowing() {
-  const { data } = await sb.from('follows').select('following_id').eq('follower_id', cloudUser.id);
+  const { data, error } = await sb.from('follows').select('following_id').eq('follower_id', cloudUser.id);
+  if (error) console.error('[supabase] seguindo:', error);
   myFollowing = new Set((data || []).map((f) => f.following_id));
 }
 
@@ -571,8 +609,8 @@ $('#regForm').addEventListener('submit', async (e) => {
 
   if (cloudMode) {
     const fields = { sci, name, date, location, notes, lat, lng, publish };
-    if (editingId) await cloudUpdateRecord(editingId, fields);
-    else await cloudCreateRecord(fields);
+    const ok = editingId ? await cloudUpdateRecord(editingId, fields) : await cloudCreateRecord(fields);
+    if (!ok) return; // mantém o formulário aberto para tentar de novo
     clearForm();
     if (mapReady && marker) marker.setLatLng(NATAL);
     showScreen('lifers');
@@ -615,7 +653,7 @@ async function cloudCreateRecord(f) {
   let photoUrl = null, photoPath = null;
   if (pendingPhotoBlob) {
     try { const up = await uploadPhoto(pendingPhotoBlob, 'sightings'); photoUrl = up.url; photoPath = up.path; }
-    catch (err) { toast('Não consegui enviar a foto. Registro salvo sem foto.'); }
+    catch (err) { toastErr('Não consegui enviar a foto. O registro segue sem foto', err); }
   }
   const isLifer = !records.some((r) => r.sci === f.sci);
   const { data, error } = await sb.from('sightings').insert({
@@ -624,24 +662,54 @@ async function cloudCreateRecord(f) {
     photo_url: photoUrl, is_public: !!f.publish
   }).select().single();
   if (error || !data) {
-    toast('Não consegui salvar na nuvem.');
+    toastErr('Não consegui salvar na nuvem', error);
     if (photoPath) await sb.storage.from('photos').remove([photoPath]);
-    return;
+    return false;
   }
-  records.unshift(cloudToLocal(data));
+  cloudList.unshift(data);
+  rebuildRecords();
   renderProgress();
   toast(isLifer ? '🎉 Lifer registrado: ' + cap(f.name) + '!' : 'Avistamento registrado na nuvem.' + (f.publish ? ' Publicado no feed.' : ''));
+  return true;
 }
 
 async function cloudUpdateRecord(id, f) {
   const rec = records.find((r) => r.id === id);
-  if (!rec) { clearForm(); return; }
+  if (!rec) { toast('Registro não encontrado.'); return false; }
+  if (rec._local) {
+    // Ainda não está na nuvem: salva a edição neste aparelho e envia agora.
+    const local = localRecords.find((r) => r.id === id) || rec;
+    local.sci = f.sci; local.name = f.name; local.date = f.date; local.location = f.location;
+    local.notes = f.notes; if (f.lat !== null) { local.lat = f.lat; local.lng = f.lng; }
+    if (pendingPhotoBlob) {
+      const newId = uid();
+      if (await idbPut(newId, pendingPhotoBlob)) {
+        if (local.photoId && !isRemotePhoto(local.photoId)) await idbDelete(local.photoId);
+        local.photoId = newId;
+      }
+    }
+    saveLocalRecords();
+    try {
+      const cloudId = await syncOneLocal(local);
+      if (f.publish) {
+        const { error } = await sb.from('sightings').update({ is_public: true }).eq('id', cloudId).eq('user_id', cloudUser.id);
+        if (error) throw error;
+      }
+      await loadCloudRecords();
+      renderProgress();
+      toast('Registro salvo na nuvem.' + (f.publish ? ' Publicado no feed.' : ''));
+    } catch (err) {
+      rebuildRecords(); renderProgress(); renderLifers();
+      toast('Salvo neste aparelho, mas não consegui enviar para a nuvem: ' + sbErrorText(err), 6000);
+    }
+    return true;
+  }
   let photoUrl = rec.photoId && isRemotePhoto(rec.photoId) ? rec.photoId : null;
   const oldPath = photoUrl ? storagePathFromUrl(photoUrl) : null;
   let newPath = null;
   if (pendingPhotoBlob) {
     try { const up = await uploadPhoto(pendingPhotoBlob, 'sightings'); photoUrl = up.url; newPath = up.path; }
-    catch (err) { toast('Não consegui enviar a foto nova. Mantive a anterior.'); }
+    catch (err) { toastErr('Não consegui enviar a foto nova. Mantive a anterior', err); }
   }
   const { data, error } = await sb.from('sightings').update({
     sci: f.sci, common_name: f.name, sighted_on: f.date,
@@ -649,14 +717,17 @@ async function cloudUpdateRecord(id, f) {
     photo_url: photoUrl, is_public: !!f.publish
   }).eq('id', id).eq('user_id', cloudUser.id).select().single();
   if (error || !data) {
-    toast('Não consegui atualizar na nuvem.');
+    toastErr('Não consegui atualizar na nuvem', error);
     if (newPath) await sb.storage.from('photos').remove([newPath]);
-    return;
+    return false;
   }
   if (newPath && oldPath) await sb.storage.from('photos').remove([oldPath]);
-  Object.assign(rec, cloudToLocal(data));
+  const idx = cloudList.findIndex((r) => r.id === id);
+  if (idx >= 0) cloudList[idx] = data;
+  rebuildRecords();
   renderProgress();
   toast('Registro atualizado.' + (f.publish ? ' Publicado no feed.' : ''));
+  return true;
 }
 
 /* ---------------- lifers list & detail ---------------- */
@@ -702,9 +773,11 @@ async function openSpeciesDetail(sci) {
       '<div class="rec-body"><b>' + esc(fmtDate(r.date)) + '</b>' +
       (r.location ? '<br>📍 ' + esc(r.location) : '') +
       (r.notes ? '<br>' + esc(r.notes) : '') +
-      (cloudMode ? '<br>' + (r.is_public
-        ? '<span class="badge b-reg">🌍 Público no feed</span>'
-        : '<span class="badge">🔒 Só eu</span>') : '') +
+      (cloudMode ? '<br>' + (r._local
+        ? '<span class="badge">📱 Neste aparelho — toque em Publicar para enviar à nuvem</span>'
+        : (r.is_public
+          ? '<span class="badge b-reg">🌍 Público no feed</span>'
+          : '<span class="badge">🔒 Só eu</span>')) : '') +
       '<div class="btn-row" style="margin-top:6px">' +
         '<button type="button" class="btn btn-ghost btn-sm" data-edit="' + r.id + '">Editar</button>' +
         '<button type="button" class="btn btn-danger btn-sm" data-del="' + r.id + '">Excluir</button>' +
@@ -728,10 +801,20 @@ async function openSpeciesDetail(sci) {
     if (!rec) return;
     if (!confirm('Excluir este avistamento de ' + rec.name + ' (' + fmtDate(rec.date) + ')?')) return;
     if (cloudMode) {
-      const { error } = await sb.from('sightings').delete().eq('id', rec.id);
-      if (error) { toast('Não consegui excluir na nuvem.'); return; }
-      if (rec.photoId && isRemotePhoto(rec.photoId)) await deletePhotoByUrl(rec.photoId);
-      records = records.filter((r) => r.id !== rec.id);
+      if (rec._local) {
+        // Só existe neste aparelho: apaga localmente.
+        localRecords = localRecords.filter((r) => r.id !== rec.id);
+        if (rec.photoId && !isRemotePhoto(rec.photoId)) await idbDelete(rec.photoId);
+        saveLocalRecords();
+        rebuildRecords();
+      } else {
+        const { data, error } = await sb.from('sightings').delete().eq('id', rec.id).eq('user_id', cloudUser.id).select('id');
+        if (error) { toastErr('Não consegui excluir na nuvem', error); return; }
+        if (!data || !data.length) { toast('Registro não encontrado na nuvem.'); return; }
+        if (rec.photoId && isRemotePhoto(rec.photoId)) await deletePhotoByUrl(rec.photoId);
+        cloudList = cloudList.filter((r) => r.id !== rec.id);
+        rebuildRecords();
+      }
     } else {
       records = records.filter((r) => r.id !== rec.id);
       if (rec.photoId && !isRemotePhoto(rec.photoId)) await idbDelete(rec.photoId);
@@ -745,12 +828,28 @@ async function openSpeciesDetail(sci) {
     const rec = records.find((r) => r.id === b.dataset.pub);
     if (!rec) return;
     const next = !rec.is_public;
-    const { error } = await sb.from('sightings').update({ is_public: next }).eq('id', rec.id).eq('user_id', cloudUser.id);
-    if (error) { toast('Não consegui mudar a privacidade.'); return; }
-    rec.is_public = next;
-    toast(next ? 'Publicado no feed. O local e o ponto no mapa ficam visíveis para quem te segue.' : 'Agora só você vê este registro.');
-    closeModal();
-    openSpeciesDetail(sci);
+    b.disabled = true;
+    try {
+      let cloudId = rec.id;
+      if (rec._local) {
+        // Ainda não está na nuvem: envia primeiro (privado) e depois publica.
+        toast('Enviando o registro para a nuvem…');
+        cloudId = await syncOneLocal(rec);
+        await loadCloudRecords();
+      }
+      const { data, error } = await sb.from('sightings').update({ is_public: next }).eq('id', cloudId).eq('user_id', cloudUser.id).select('id').single();
+      if (error) throw error;
+      if (!data) throw new Error('registro não encontrado na nuvem');
+      const row = cloudList.find((r) => r.id === cloudId);
+      if (row) row.is_public = next;
+      rebuildRecords();
+      toast(next ? 'Publicado no feed. O local e o ponto no mapa ficam visíveis para quem te segue.' : 'Agora só você vê este registro.');
+      closeModal();
+      openSpeciesDetail(sci);
+    } catch (err) {
+      toastErr('Não consegui mudar a privacidade', err);
+      b.disabled = false;
+    }
   }));
   const vm = $('#viewMapBtn');
   if (vm) vm.addEventListener('click', () => openSightingsMap(sci));
@@ -901,7 +1000,7 @@ async function loadFeedPage() {
   }
   const { data, error } = await q;
   feedLoading = false;
-  if (error) { toast('Não consegui carregar o feed.'); return; }
+  if (error) { toastErr('Não consegui carregar o feed', error); return; }
   const page = data || [];
   if (page.length < FEED_PAGE) feedDone = true;
   feedOffset += page.length;
@@ -909,8 +1008,10 @@ async function loadFeedPage() {
   let likeRows = [], commentRows = [];
   if (ids.length) {
     const lr = await sb.from('likes').select('sighting_id, user_id').in('sighting_id', ids);
+    if (lr.error) console.error('[supabase] curtidas do feed:', lr.error);
     likeRows = lr.data || [];
     const cr = await sb.from('comments').select('sighting_id').in('sighting_id', ids);
+    if (cr.error) console.error('[supabase] comentários do feed:', cr.error);
     commentRows = cr.data || [];
   }
   const likeCount = {}, likedByMe = new Set(), commentCount = {};
@@ -990,10 +1091,11 @@ async function toggleLike(sightingId, btn) {
   btn.disabled = true;
   if (item._likedByMe) {
     const { error } = await sb.from('likes').delete().eq('user_id', cloudUser.id).eq('sighting_id', sightingId);
-    if (!error) { item._likedByMe = false; item._likeCount = Math.max(0, item._likeCount - 1); }
+    if (error) { toastErr('Não consegui descurtir', error); btn.disabled = false; return; }
+    item._likedByMe = false; item._likeCount = Math.max(0, item._likeCount - 1);
   } else {
     const { error } = await sb.from('likes').insert({ user_id: cloudUser.id, sighting_id: sightingId });
-    if (error) { toast('Não consegui curtir.'); btn.disabled = false; return; }
+    if (error) { toastErr('Não consegui curtir', error); btn.disabled = false; return; }
     item._likedByMe = true; item._likeCount += 1;
   }
   btn.disabled = false;
@@ -1004,7 +1106,7 @@ async function reportSighting(sightingId) {
   if (!cloudUser) { toast('Entre com sua conta para denunciar.'); showScreen('perfil'); return; }
   if (!confirm('Denunciar esta publicação para moderação?')) return;
   const { error } = await sb.from('reports').insert({ reporter_id: cloudUser.id, sighting_id: sightingId, reason: 'Denúncia pelo app' });
-  if (error) { toast('Não consegui enviar a denúncia.'); return; }
+  if (error) { toastErr('Não consegui enviar a denúncia', error); return; }
   toast('Denúncia enviada. Obrigado.');
 }
 
@@ -1024,7 +1126,7 @@ async function openComments(sightingId) {
       const body = $('#commentInput').value.trim();
       if (!body) return;
       const { error } = await sb.from('comments').insert({ sighting_id: sightingId, user_id: cloudUser.id, body });
-      if (error) { toast('Não consegui comentar.'); return; }
+      if (error) { toastErr('Não consegui comentar', error); return; }
       item._commentCount += 1;
       await loadComments(sightingId);
       renderFeedList();
@@ -1040,7 +1142,8 @@ async function loadComments(sightingId) {
     .eq('sighting_id', sightingId).order('created_at', { ascending: true });
   const box = $('#commentsList');
   if (!box) return;
-  if (error || !data || !data.length) { box.innerHTML = '<p class="muted">Nenhum comentário ainda.</p>'; return; }
+  if (error) { box.innerHTML = '<p class="muted">Não consegui carregar os comentários.</p>'; console.error('[supabase] comentários:', error); return; }
+  if (!data || !data.length) { box.innerHTML = '<p class="muted">Nenhum comentário ainda.</p>'; return; }
   box.innerHTML = data.map((c) => {
     const mine = cloudUser && c.user_id === cloudUser.id;
     const item = feedItems.find((s) => s.id === sightingId);
@@ -1052,7 +1155,8 @@ async function loadComments(sightingId) {
       '</div></div>';
   }).join('');
   $$('#commentsList [data-del-comment]').forEach((b) => b.addEventListener('click', async () => {
-    await sb.from('comments').delete().eq('id', b.dataset.delComment);
+    const { error } = await sb.from('comments').delete().eq('id', b.dataset.delComment);
+    if (error) { toastErr('Não consegui excluir o comentário', error); return; }
     const item = feedItems.find((s) => s.id === sightingId);
     if (item) item._commentCount = Math.max(0, item._commentCount - 1);
     await loadComments(sightingId);
@@ -1076,7 +1180,8 @@ async function searchUsers(q) {
     .select('id, display_name, handle, city, avatar_url')
     .or('display_name.ilike.%' + clean + '%,handle.ilike.%' + clean + '%')
     .limit(10);
-  if (error || !data || !data.length) { box.innerHTML = '<p class="muted">Nenhum observador encontrado.</p>'; return; }
+  if (error) { box.innerHTML = '<p class="muted">Não consegui buscar observadores.</p>'; console.error('[supabase] busca de observadores:', error); return; }
+  if (!data || !data.length) { box.innerHTML = '<p class="muted">Nenhum observador encontrado.</p>'; return; }
   box.innerHTML = data.map((u) => {
     const isMe = cloudUser && u.id === cloudUser.id;
     const following = myFollowing.has(u.id);
@@ -1099,7 +1204,8 @@ async function toggleFollow(uid) {
   if (!cloudUser) { toast('Entre com sua conta para seguir.'); showScreen('perfil'); return; }
   if (myFollowing.has(uid)) {
     const { error } = await sb.from('follows').delete().eq('follower_id', cloudUser.id).eq('following_id', uid);
-    if (!error) myFollowing.delete(uid);
+    if (error) { toastErr('Não consegui deixar de seguir', error); return; }
+    myFollowing.delete(uid);
   } else {
     const { error } = await sb.from('follows').insert({ follower_id: cloudUser.id, following_id: uid });
     if (error) {
@@ -1144,7 +1250,7 @@ async function openUserProfile(uid) {
   if (bb) bb.addEventListener('click', async () => {
     if (!confirm('Bloquear este perfil? Você não verá mais as publicações dele, e ele não verá as suas.')) return;
     const { error } = await sb.from('blocks').insert({ blocker_id: cloudUser.id, blocked_id: uid });
-    if (error) { toast('Não consegui bloquear.'); return; }
+    if (error) { toastErr('Não consegui bloquear', error); return; }
     myFollowing.delete(uid);
     await sb.from('follows').delete().eq('follower_id', cloudUser.id).eq('following_id', uid);
     await sb.from('follows').delete().eq('follower_id', uid).eq('following_id', cloudUser.id);
@@ -1199,12 +1305,12 @@ $('#pfForm').addEventListener('submit', async (e) => {
         const up = await uploadPhoto(pendingAvatarBlob, 'avatar');
         payload.avatar_url = up.url;
         if (cloudProfile && cloudProfile.avatar_url) await deletePhotoByUrl(cloudProfile.avatar_url);
-      } catch (err) { toast('Não consegui enviar a foto de perfil.'); }
+      } catch (err) { toastErr('Não consegui enviar a foto de perfil', err); }
     }
     const { data, error } = await sb.from('profiles').update(payload).eq('id', cloudUser.id).select().single();
     if (error) {
       if (error.code === '23505') { toast('Esse @ já está em uso. Escolha outro.'); return; }
-      toast('Não consegui salvar o perfil na nuvem.');
+      toastErr('Não consegui salvar o perfil na nuvem', error);
       return;
     }
     cloudProfile = data;
@@ -1265,7 +1371,7 @@ $('#googleBtn').addEventListener('click', async () => {
     provider: 'google',
     options: { redirectTo: location.origin + location.pathname }
   });
-  if (error) toast('Não consegui abrir o login com Google.');
+  if (error) toastErr('Não consegui abrir o login com Google', error);
 });
 $('#logoutBtn').addEventListener('click', async () => {
   if (!sb) return;
@@ -1273,6 +1379,36 @@ $('#logoutBtn').addEventListener('click', async () => {
 });
 
 /* --- sincronizar registros deste aparelho com a nuvem --- */
+// Envia UM registro local para a nuvem (sempre privado) e devolve o id da
+// nuvem. Lança o erro do Supabase para quem chamou mostrar o motivo.
+// `stats` (opcional) conta as fotos que não puderam ser enviadas.
+async function syncOneLocal(r, stats) {
+  const map = loadJSON(LS_SYNC_MAP, {});
+  if (map[r.id]) return map[r.id];
+  let photoUrl = null;
+  if (r.photoId) {
+    if (isRemotePhoto(r.photoId)) photoUrl = r.photoId; // já é URL pública
+    else {
+      const blob = await idbGet(r.photoId);
+      if (blob) {
+        try { photoUrl = (await uploadPhoto(blob, 'sightings')).url; }
+        catch (e) { console.warn('[supabase] foto não enviada:', e); if (stats) stats.photosFailed = (stats.photosFailed || 0) + 1; }
+      }
+    }
+  }
+  const { data, error } = await sb.from('sightings').insert({
+    user_id: cloudUser.id, sci: r.sci, common_name: r.name,
+    sighted_on: r.date, location: r.location || null,
+    lat: r.lat ?? null, lng: r.lng ?? null, notes: r.notes || null,
+    photo_url: photoUrl, is_public: false, // migração sempre privada; ele publica o que quiser
+    created_at: new Date(r.createdAt || Date.now()).toISOString()
+  }).select('id').single();
+  if (error || !data) throw error || new Error('insert sem retorno');
+  map[r.id] = data.id;
+  saveJSON(LS_SYNC_MAP, map);
+  return data.id;
+}
+
 $('#syncBtn').addEventListener('click', syncLocalToCloud);
 async function syncLocalToCloud() {
   if (!cloudMode) { toast('Entre com sua conta para sincronizar.'); return; }
@@ -1288,45 +1424,48 @@ async function syncLocalToCloud() {
       if (!cloudProfile.city && profile.city) patch.city = profile.city;
       if (!cloudProfile.bio && profile.bio) patch.bio = profile.bio;
       if (Object.keys(patch).length) {
-        const { data } = await sb.from('profiles').update(patch).eq('id', cloudUser.id).select().single();
+        const { data, error } = await sb.from('profiles').update(patch).eq('id', cloudUser.id).select().single();
+        if (error) console.warn('[supabase] perfil na sincronização:', error);
         if (data) cloudProfile = data;
       }
     }
-    const local = loadJSON(LS_RECORDS, []);
+    localRecords = loadJSON(LS_RECORDS, []);
     const map = loadJSON(LS_SYNC_MAP, {});
-    let sent = 0, skipped = 0, failed = 0;
-    for (const r of local) {
+    const stats = { photosFailed: 0 };
+    let sent = 0, skipped = 0, failed = 0, firstError = null;
+    for (const r of localRecords) {
       if (map[r.id]) { skipped++; continue; }
-      let photoUrl = null;
-      if (r.photoId && !isRemotePhoto(r.photoId)) {
-        const blob = await idbGet(r.photoId);
-        if (blob) {
-          try { photoUrl = (await uploadPhoto(blob, 'sightings')).url; }
-          catch (e) { /* segue sem foto */ }
-        }
-      }
-      const { data, error } = await sb.from('sightings').insert({
-        user_id: cloudUser.id, sci: r.sci, common_name: r.name,
-        sighted_on: r.date, location: r.location || null,
-        lat: r.lat ?? null, lng: r.lng ?? null, notes: r.notes || null,
-        photo_url: photoUrl, is_public: false, // migração sempre privada; ele publica o que quiser
-        created_at: new Date(r.createdAt || Date.now()).toISOString()
-      }).select('id').single();
-      if (error || !data) { failed++; continue; }
-      map[r.id] = data.id;
-      sent++;
+      try {
+        map[r.id] = await syncOneLocal(r, stats);
+        sent++;
+      } catch (err) { failed++; if (!firstError) firstError = err; }
     }
-    saveJSON(LS_SYNC_MAP, map);
     await loadCloudRecords();
     renderProgress(); renderLifers();
-    toast('Sincronização pronta: ' + sent + ' enviado(s)' +
-      (skipped ? ', ' + skipped + ' já estavam na nuvem' : '') +
-      (failed ? ', ' + failed + ' falharam' : '') + '.');
+    const photosNote = stats.photosFailed ? ' (' + stats.photosFailed + ' foto(s) não enviada(s))' : '';
+    if (failed) toastErr('Sincronização: ' + sent + ' enviado(s), ' + failed + ' falharam' + photosNote, firstError);
+    else toast('Sincronização pronta: ' + sent + ' enviado(s)' +
+      (skipped ? ', ' + skipped + ' já estavam na nuvem' : '') + photosNote + '.');
   } finally {
     btn.disabled = false;
     btn.textContent = '⬆️ Sincronizar registros deste aparelho';
   }
 }
+
+/* --- testar conexão com o servidor --- */
+$('#testConnBtn').addEventListener('click', async () => {
+  const msg = $('#connMsg');
+  if (!sb) { msg.textContent = 'Sem conexão com o servidor (biblioteca não carregou). Verifique a internet e recarregue.'; return; }
+  msg.textContent = 'Testando…';
+  try {
+    const { error } = await sb.from('profiles').select('id').limit(1);
+    if (error) throw error;
+    msg.textContent = '✅ Conexão OK — servidor respondendo.';
+  } catch (err) {
+    console.error('[supabase] teste de conexão:', err);
+    msg.textContent = '❌ Falha na conexão: ' + sbErrorText(err);
+  }
+});
 
 /* --- apagar a própria conta (LGPD) --- */
 $('#deleteAccountBtn').addEventListener('click', async () => {
@@ -1338,7 +1477,7 @@ $('#deleteAccountBtn').addEventListener('click', async () => {
   if (paths.length) await sb.storage.from('photos').remove(paths);
   if (cloudProfile && cloudProfile.avatar_url) await deletePhotoByUrl(cloudProfile.avatar_url);
   const { error } = await sb.rpc('delete_own_account');
-  if (error) { toast('Não consegui apagar a conta. Tente de novo.'); return; }
+  if (error) { toastErr('Não consegui apagar a conta', error); return; }
   await sb.auth.signOut();
   toast('Conta apagada.');
 });
