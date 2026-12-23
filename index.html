@@ -106,6 +106,7 @@ textarea{resize:vertical; min-height:64px}
 .btn-primary{background:var(--green-700); color:#fff; width:100%; margin-top:16px; box-shadow:0 2px 8px rgba(46,125,50,.35)}
 .btn-primary:active{background:var(--green-800)}
 .btn-ghost{background:var(--green-100); color:var(--green-800)}
+.linklike{border:0; background:none; color:var(--green-700); font:inherit; font-weight:600; padding:0; cursor:pointer; text-decoration:underline}
 .btn-outline{background:#fff; border:1.5px solid var(--green-700); color:var(--green-700)}
 .btn-danger{background:#fce4ec; color:var(--red)}
 .btn-sm{padding:8px 12px; font-size:13.5px; border-radius:10px}
@@ -282,8 +283,34 @@ nav{
 </header>
 
 <main>
+  <!-- ============ ENTRAR (página inicial) ============ -->
+  <section id="screen-auth" class="screen active">
+    <div style="text-align:center; padding-top:28px">
+      <div style="font-size:48px">🐦</div>
+      <h1 style="margin:8px 0 4px">App de Aves</h1>
+      <p class="lead" style="margin-top:0">Seu caderno de campo • aves do Brasil</p>
+    </div>
+    <div class="card">
+      <h3 id="authTitle">Entrar</h3>
+      <label for="authEmail">E-mail</label>
+      <input type="email" id="authEmail" placeholder="voce@exemplo.com" autocomplete="email">
+      <div id="authPassRow">
+        <label for="authPass">Senha</label>
+        <input type="password" id="authPass" placeholder="Mínimo de 6 caracteres" autocomplete="current-password">
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" id="authGoBtn">Entrar</button>
+      </div>
+      <p class="hint"><button type="button" class="linklike" id="forgotBtn">Esqueci minha senha</button></p>
+      <p class="hint" id="authMsg"></p>
+      <p class="hint" id="authSwitchRow"><span id="authSwitchText">Ainda não tem conta?</span> <button type="button" class="linklike" id="modeToggleBtn">Criar conta</button></p>
+      <p class="hint" id="authBackRow" style="display:none"><button type="button" class="linklike" id="authBackBtn">← Voltar para entrar</button></p>
+    </div>
+    <p class="hint" style="text-align:center"><button type="button" class="linklike" id="guestBtn">Continuar sem conta</button></p>
+  </section>
+
   <!-- ============ REGISTRAR ============ -->
-  <section id="screen-registrar" class="screen active">
+  <section id="screen-registrar" class="screen">
     <h2 id="regTitle">Registrar avistamento</h2>
     <p class="lead">Registre um lifer ou um novo avistamento. A data e o local são os do avistamento de verdade — mesmo que você esteja registrando dias depois, de outro lugar.</p>
 
@@ -404,7 +431,10 @@ nav{
 
   <!-- ============ PERFIL ============ -->
   <section id="screen-perfil" class="screen">
-    <h2>Meu perfil</h2>
+    <div style="display:flex; align-items:center; justify-content:space-between">
+      <h2 style="margin:0">Meu perfil</h2>
+      <button type="button" class="btn btn-ghost btn-sm" id="configBtn" aria-label="Configurações" style="font-size:20px; line-height:1">⚙️</button>
+    </div>
     <p class="lead">Seu perfil e sua conta. Sem login, tudo fica só neste aparelho; com login, seus registros vão para a nuvem e você pode publicar no feed.</p>
 
     <!-- Sub-tela: Meu perfil -->
@@ -475,21 +505,9 @@ nav{
 
     <div class="card">
       <h3>Conta</h3>
-      <div id="authLoggedOut">
-        <p class="muted">Entre para sincronizar seus registros, publicar no feed e seguir outros observadores.</p>
-        <label for="authEmail">E-mail</label>
-        <input type="email" id="authEmail" placeholder="voce@exemplo.com" autocomplete="email">
-        <label for="authPass">Senha</label>
-        <input type="password" id="authPass" placeholder="Mínimo de 6 caracteres" autocomplete="current-password">
-        <div class="btn-row">
-          <button type="button" class="btn btn-primary" id="loginBtn">Entrar</button>
-          <button type="button" class="btn btn-outline" id="signupBtn">Criar conta</button>
-        </div>
-        <div class="btn-row">
-          <button type="button" class="btn btn-ghost" id="googleBtn">Entrar com Google</button>
-        </div>
-        <p class="hint">Login com Google em breve.</p>
-        <p class="hint" id="authMsg"></p>
+      <div id="configLoggedOut" style="display:none">
+        <p class="muted">Você está sem login. Seus registros ficam só neste aparelho.</p>
+        <div class="btn-row"><button type="button" class="btn btn-outline btn-sm" id="configLoginBtn">Entrar / Criar conta</button></div>
       </div>
       <div id="authLoggedIn" style="display:none">
         <p><b id="authEmailView"></b></p>
@@ -524,9 +542,9 @@ nav{
   </section>
 </main>
 
-<nav>
+<nav style="display:none">
   <div class="nav-inner">
-    <button type="button" class="nav-btn on" data-screen="registrar">
+    <button type="button" class="nav-btn" data-screen="registrar">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Registrar
     </button>
     <button type="button" class="nav-btn" data-screen="feed">
@@ -540,9 +558,6 @@ nav{
     </button>
     <button type="button" class="nav-btn" data-screen="perfil">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-5.5 8-5.5s6.5 1.5 8 5.5"/></svg>Perfil
-    </button>
-    <button type="button" class="nav-btn" data-screen="config">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Config
     </button>
   </div>
 </nav>

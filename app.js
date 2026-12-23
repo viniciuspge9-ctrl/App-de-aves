@@ -203,11 +203,11 @@ function initSupabase() {
     return;
   }
   sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  sb.auth.onAuthStateChange((_event, sess) => { setSession(sess, false); });
+  sb.auth.onAuthStateChange((event, sess) => { setSession(sess, false, event); });
   sb.auth.getSession().then(({ data }) => setSession(data.session, true));
 }
 
-async function setSession(sess, force) {
+async function setSession(sess, force, event) {
   const wasCloud = cloudMode;
   const oldId = cloudUser ? cloudUser.id : null;
   cloudUser = sess && sess.user ? sess.user : null;
@@ -244,6 +244,17 @@ async function setSession(sess, force) {
   if ($('#screen-lifers').classList.contains('active')) renderLifers();
   if ($('#screen-perfil').classList.contains('active')) renderProfileView();
   if ($('#screen-feed').classList.contains('active')) renderFeed(true);
+  // Navegação da sessão: abrir o link de recuperação mostra o formulário
+  // de nova senha; entrar sai da página de login para o app; sair volta
+  // para a página de login. Atualizar o token não move ninguém de tela.
+  if (event === 'PASSWORD_RECOVERY') {
+    showScreen('auth');
+    setAuthMode('newpass');
+  } else if (cloudMode && $('#screen-auth').classList.contains('active')) {
+    showScreen('registrar');
+  } else if (!cloudMode && changed) {
+    showScreen('auth');
+  }
   if (wasCloud !== cloudMode) {
     toast(cloudMode ? 'Conectado. Seus registros estão na nuvem.' : 'Você saiu. Mostrando os registros deste aparelho.');
   }
@@ -251,8 +262,8 @@ async function setSession(sess, force) {
 
 function updateAuthUI() {
   $('#publishRow').classList.toggle('show', cloudMode);
-  $('#authLoggedOut').style.display = cloudMode ? 'none' : 'block';
   $('#authLoggedIn').style.display = cloudMode ? 'block' : 'none';
+  $('#configLoggedOut').style.display = cloudMode ? 'none' : 'block';
   if (cloudMode && cloudUser) {
     $('#authEmailView').textContent = cloudUser.email || '';
     $('#authStatusView').textContent = 'Conta conectada — seus registros estão na nuvem.';
@@ -363,6 +374,8 @@ function statusBadges(sp) {
 function showScreen(name) {
   $$('.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + name));
   $$('.nav-btn').forEach((b) => b.classList.toggle('on', b.dataset.screen === name));
+  // A página de entrar é a inicial: sem navegação de baixo nela.
+  document.querySelector('nav').style.display = name === 'auth' ? 'none' : '';
   window.scrollTo({ top: 0 });
   if (name === 'lifers') renderLifers();
   if (name === 'especies') renderCatalog();
@@ -1106,7 +1119,7 @@ function openFeedMap(item) {
 }
 
 async function toggleLike(sightingId, btn) {
-  if (!cloudUser) { toast('Entre com sua conta para curtir.'); showScreen('perfil'); return; }
+  if (!cloudUser) { toast('Entre com sua conta para curtir.'); showScreen('auth'); return; }
   const item = feedItems.find((s) => s.id === sightingId);
   if (!item) return;
   btn.disabled = true;
@@ -1124,7 +1137,7 @@ async function toggleLike(sightingId, btn) {
 }
 
 async function reportSighting(sightingId) {
-  if (!cloudUser) { toast('Entre com sua conta para denunciar.'); showScreen('perfil'); return; }
+  if (!cloudUser) { toast('Entre com sua conta para denunciar.'); showScreen('auth'); return; }
   if (!confirm('Denunciar esta publicação para moderação?')) return;
   const { error } = await sb.from('reports').insert({ reporter_id: cloudUser.id, sighting_id: sightingId, reason: 'Denúncia pelo app' });
   if (error) { toastErr('Não consegui enviar a denúncia', error); return; }
@@ -1248,7 +1261,7 @@ async function searchUsers(q) {
 }
 
 async function toggleFollow(uid) {
-  if (!cloudUser) { toast('Entre com sua conta para seguir.'); showScreen('perfil'); return; }
+  if (!cloudUser) { toast('Entre com sua conta para seguir.'); showScreen('auth'); return; }
   if (myFollowing.has(uid)) {
     const { error } = await sb.from('follows').delete().eq('follower_id', cloudUser.id).eq('following_id', uid);
     if (error) { toastErr('Não consegui deixar de seguir', error); return; }
@@ -1370,7 +1383,8 @@ async function renderProfileView() {
     ? pubs.map((p) => '<div class="rec-row"><div class="rec-thumb">' + (p.photo_url ? '<img src="' + esc(p.photo_url) + '" alt="">' : '🐦') + '</div><div class="rec-body"><b>' + esc(cap(p.common_name)) + '</b><br><span class="muted"><i>' + esc(p.sci) + '</i> • ' + esc(fmtDate(p.sighted_on)) + (p.location ? ' • 📍 ' + esc(p.location) : '') + '</span></div></div>').join('')
     : '<p class="muted">Nenhum registro público ainda.</p>';
 }
-$('#goConfigBtn').addEventListener('click', () => showScreen('config'));
+$('#goConfigBtn').addEventListener('click', () => showScreen('auth'));
+$('#configBtn').addEventListener('click', () => showScreen('config'));
 $('#editProfileBtn').addEventListener('click', () => { renderProfileView(); showProfileSub('edit'); });
 $('#pfCancelBtn').addEventListener('click', () => { limparFormPerfil(); showProfileSub('view'); });
 $('#pfPhotoDrop').addEventListener('click', () => $('#pfPhotoInput').click());
@@ -1441,7 +1455,7 @@ $('#pfForm').addEventListener('submit', async (e) => {
   showProfileSub('view');
 });
 
-/* --- autenticação --- */
+/* --- autenticação (página inicial: um card, e-mail + senha + recuperar) --- */
 function authErrorText(error) {
   const m = (error.message || '').toLowerCase();
   if (m.includes('invalid login credentials')) return 'e-mail ou senha incorretos.';
@@ -1450,36 +1464,59 @@ function authErrorText(error) {
   if (m.includes('password should be at least')) return 'a senha precisa de 6 caracteres ou mais.';
   return error.message || 'erro desconhecido.';
 }
-$('#loginBtn').addEventListener('click', async () => {
+let authMode = 'login'; // 'login' | 'signup' | 'recovery' | 'newpass'
+function setAuthMode(mode) {
+  authMode = mode;
+  $('#authTitle').textContent = { login: 'Entrar', signup: 'Criar conta', recovery: 'Recuperar senha', newpass: 'Nova senha' }[mode];
+  $('#authGoBtn').textContent = { login: 'Entrar', signup: 'Criar conta', recovery: 'Enviar link', newpass: 'Salvar nova senha' }[mode];
+  $('#authPassRow').style.display = mode === 'recovery' ? 'none' : 'block';
+  $('#forgotBtn').style.display = mode === 'login' ? '' : 'none';
+  $('#authSwitchRow').style.display = (mode === 'login' || mode === 'signup') ? 'block' : 'none';
+  $('#authSwitchText').textContent = mode === 'login' ? 'Ainda não tem conta?' : 'Já tem conta?';
+  $('#modeToggleBtn').textContent = mode === 'login' ? 'Criar conta' : 'Entrar';
+  $('#authBackRow').style.display = mode === 'recovery' ? 'block' : 'none';
+  $('#authMsg').textContent = '';
+}
+$('#modeToggleBtn').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'signup' : 'login'));
+$('#forgotBtn').addEventListener('click', () => setAuthMode('recovery'));
+$('#authBackBtn').addEventListener('click', () => setAuthMode('login'));
+$('#authGoBtn').addEventListener('click', async () => {
   if (!sb) { toast('Sem conexão com o servidor. Verifique a internet.'); return; }
   const email = $('#authEmail').value.trim();
+  if (!email) { $('#authMsg').textContent = 'Informe o e-mail.'; return; }
+  if (authMode === 'recovery') {
+    $('#authMsg').textContent = 'Enviando…';
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    $('#authMsg').textContent = error ? 'Não consegui enviar: ' + authErrorText(error) : 'Enviamos um link para ' + email + '. Abra o e-mail e toque no link para criar uma nova senha.';
+    return;
+  }
   const pass = $('#authPass').value;
-  if (!email || pass.length < 6) { $('#authMsg').textContent = 'Informe o e-mail e uma senha com 6 caracteres ou mais.'; return; }
+  if (pass.length < 6) { $('#authMsg').textContent = 'A senha precisa de 6 caracteres ou mais.'; return; }
+  if (authMode === 'newpass') {
+    $('#authMsg').textContent = 'Salvando…';
+    const { error } = await sb.auth.updateUser({ password: pass });
+    if (error) { $('#authMsg').textContent = 'Não consegui salvar: ' + authErrorText(error); return; }
+    $('#authMsg').textContent = '';
+    toast('Senha alterada. Você já está logado.');
+    setAuthMode('login');
+    showScreen('registrar');
+    return;
+  }
+  if (authMode === 'signup') {
+    $('#authMsg').textContent = 'Criando conta…';
+    const { data, error } = await sb.auth.signUp({ email, password: pass });
+    if (error) { $('#authMsg').textContent = 'Não consegui criar a conta: ' + authErrorText(error); return; }
+    if (data.session) { $('#authMsg').textContent = ''; toast('Conta criada! Bem-vindo(a) ao App de Aves.'); }
+    else { $('#authMsg').textContent = 'Conta criada! Verifique seu e-mail para confirmar e depois entre.'; }
+    return;
+  }
   $('#authMsg').textContent = 'Entrando…';
   const { error } = await sb.auth.signInWithPassword({ email, password: pass });
   if (error) { $('#authMsg').textContent = 'Não consegui entrar: ' + authErrorText(error); return; }
   $('#authMsg').textContent = '';
 });
-$('#signupBtn').addEventListener('click', async () => {
-  if (!sb) { toast('Sem conexão com o servidor. Verifique a internet.'); return; }
-  const email = $('#authEmail').value.trim();
-  const pass = $('#authPass').value;
-  if (!email || pass.length < 6) { $('#authMsg').textContent = 'Informe o e-mail e uma senha com 6 caracteres ou mais.'; return; }
-  $('#authMsg').textContent = 'Criando conta…';
-  const { data, error } = await sb.auth.signUp({ email, password: pass });
-  if (error) { $('#authMsg').textContent = 'Não consegui criar a conta: ' + authErrorText(error); return; }
-  if (data.session) { $('#authMsg').textContent = ''; toast('Conta criada! Bem-vindo(a) ao App de Aves.'); }
-  else { $('#authMsg').textContent = 'Conta criada! Verifique seu e-mail para confirmar e depois entre.'; }
-});
-if (!GOOGLE_LOGIN_ENABLED) { const gb = $('#googleBtn'); if (gb) gb.style.display = 'none'; }
-$('#googleBtn').addEventListener('click', async () => {
-  if (!sb) { toast('Sem conexão com o servidor. Verifique a internet.'); return; }
-  const { error } = await sb.auth.signInWithOAuth({
-    provider: 'google',
-    options: { redirectTo: location.origin + location.pathname }
-  });
-  if (error) toastErr('Não consegui abrir o login com Google', error);
-});
+$('#guestBtn').addEventListener('click', () => showScreen('registrar'));
+$('#configLoginBtn').addEventListener('click', () => showScreen('auth'));
 $('#logoutBtn').addEventListener('click', async () => {
   if (!sb) return;
   await sb.auth.signOut();
@@ -1692,5 +1729,6 @@ if ('serviceWorker' in navigator) {
   renderLifers();
   renderProfileView();
   loadSpecies();
-  showScreen('registrar');
+  // Sem showScreen aqui: a página inicial é Entrar (ativa no HTML). Se
+  // houver sessão salva, o setSession leva para o app quando ela voltar.
 })();

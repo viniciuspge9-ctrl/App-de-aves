@@ -1,5 +1,5 @@
 /* App de Aves — service worker (PWA com servidor) */
-const CACHE = 'app-de-aves-v10'; // v10: Configurações (Conta + Seus dados); bio e registros públicos no perfil; Explorar com observadores recentes
+const CACHE = 'app-de-aves-v11'; // v11: entrar é a página inicial (um card: e-mail, senha, recuperar); Configurações via engrenagem no Perfil
 const SHELL = [
   './',
   './index.html',
