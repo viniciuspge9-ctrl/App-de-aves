@@ -1,12 +1,15 @@
 /* App de Aves — service worker (PWA com servidor) */
-const CACHE = 'app-de-aves-v3'; // v3: correção da sincronização/publicação (v2 engolia erros e escondia registros locais)
+const CACHE = 'app-de-aves-v4'; // v4: bibliotecas locais (sem CDN) — o login falhava quando o jsdelivr não carregava no celular
 const SHELL = [
   './',
   './index.html',
   './app.js',
   './species.json',
   './manifest.json',
-  './icons/icon.svg'
+  './icons/icon.svg',
+  './vendor/leaflet.js',
+  './vendor/leaflet.css',
+  './vendor/supabase.min.js'
 ];
 const TILE_CACHE = 'app-de-aves-tiles-v1';
 const MAX_TILES = 150;
@@ -60,22 +63,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // CDN do Leaflet e do Supabase JS: stale-while-revalidate.
-  if (url.hostname.includes('unpkg.com') || url.hostname.includes('cdn.jsdelivr.net')) {
-    event.respondWith(
-      caches.open(CACHE).then(async (cache) => {
-        const hit = await cache.match(req);
-        const net = fetch(req).then((res) => {
-          if (res && res.ok) cache.put(req, res.clone());
-          return res;
-        }).catch(() => hit);
-        return hit || net;
-      })
-    );
-    return;
-  }
-
-  // Arquivos do próprio app: cache-first, com atualização em segundo plano.
+  // Arquivos do próprio app (inclui as bibliotecas em ./vendor): cache-first,
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.open(CACHE).then(async (cache) => {
