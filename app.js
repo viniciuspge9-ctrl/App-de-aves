@@ -209,10 +209,22 @@ function initSupabase() {
 
 async function setSession(sess, force) {
   const wasCloud = cloudMode;
+  const oldId = cloudUser ? cloudUser.id : null;
   cloudUser = sess && sess.user ? sess.user : null;
   cloudMode = !!cloudUser;
-  if (cloudMode && (force || !wasCloud)) {
-    limparFormPerfil();
+  const changed = oldId !== (cloudUser ? cloudUser.id : null);
+
+  if (changed) {
+    cloudProfile = null;
+    cloudList = [];
+    myFollowing = new Set();
+    if (wasCloud) records = [];
+    limparFormPerfil(); // função da resposta anterior
+    updateAuthUI();
+    if ($('#screen-perfil').classList.contains('active')) renderProfileView();
+  }
+
+  if (cloudMode && (force || changed)) {
     localRecords = loadJSON(LS_RECORDS, []);
     await loadCloudProfile();
     await loadCloudRecords();
@@ -222,7 +234,6 @@ async function setSession(sess, force) {
     localRecords = loadJSON(LS_RECORDS, []);
     records = localRecords;
     cloudProfile = null;
-    limparFormPerfil();
     myFollowing = new Set();
     // Acabou de sair de uma conta: limpar a senha do formulário (o e-mail
     // fica, para entrar de novo sem redigitar).
@@ -249,7 +260,9 @@ function updateAuthUI() {
 }
 
 async function loadCloudProfile() {
-  const { data, error } = await sb.from('profiles').select('*').eq('id', cloudUser.id).maybeSingle();
+  const id = cloudUser.id;
+  const { data, error } = await sb.from('profiles').select('*').eq('id', id).maybeSingle();
+  if (!cloudUser || cloudUser.id !== id) return;
   if (error) { console.warn('perfil nuvem:', error.message); return; }
   cloudProfile = data || null;
   // NÃO copiar o perfil da nuvem para o perfil local deste aparelho: os

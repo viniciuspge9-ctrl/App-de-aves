@@ -1,5 +1,5 @@
 /* App de Aves — service worker (PWA com servidor) */
-const CACHE = 'app-de-aves-v7'; // v7: perfil com cp fallback; submit bloqueado sem perfil carregado; limparFormPerfil ao entrar/sair/trocar de conta
+const CACHE = 'app-de-aves-v8'; // v8: setSession com changed/oldId (limpa estado ao trocar de conta); loadCloudProfile descarta resposta atrasada
 const SHELL = [
   './',
   './index.html',
