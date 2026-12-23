@@ -222,6 +222,9 @@ async function setSession(sess, force) {
     records = localRecords;
     cloudProfile = null;
     myFollowing = new Set();
+    // Acabou de sair de uma conta: limpar a senha do formulário (o e-mail
+    // fica, para entrar de novo sem redigitar).
+    if (wasCloud) { const ap = $('#authPass'); if (ap) ap.value = ''; }
   }
   updateAuthUI();
   renderProgress();
@@ -247,20 +250,9 @@ async function loadCloudProfile() {
   const { data, error } = await sb.from('profiles').select('*').eq('id', cloudUser.id).maybeSingle();
   if (error) { console.warn('perfil nuvem:', error.message); return; }
   cloudProfile = data || null;
-  if (cloudProfile) {
-    // O perfil da CONTA é a única fonte quando logado: nunca herdar nome,
-    // cidade, bio ou foto do perfil local deste aparelho — ele pertence à
-    // conta anterior e vazaria para a conta nova (foi o que aconteceu com
-    // a foto ao criar uma conta de teste no mesmo celular).
-    profile = {
-      name: cloudProfile.display_name || '',
-      handle: cloudProfile.handle || '',
-      city: cloudProfile.city || '',
-      bio: cloudProfile.bio || '',
-      avatarId: cloudProfile.avatar_url || ''
-    };
-    saveProfile();
-  }
+  // NÃO copiar o perfil da nuvem para o perfil local deste aparelho: os
+  // dois perfis são coisas diferentes. Copiar fazia os dados de uma conta
+  // aparecerem na tela de outra conta (e ficarem na tela ao sair).
 }
 
 async function loadCloudRecords() {
@@ -1277,18 +1269,36 @@ async function openUserProfile(uid) {
 /* ---------------- perfil & conta ---------------- */
 async function renderProfileView() {
   renderProgress();
-  $('#pfNameView').textContent = profile.name || 'Observador(a)';
-  $('#pfHandleView').textContent = profile.handle ? '@' + profile.handle.replace(/^@/, '') : '@observador';
-  $('#pfCityView').textContent = profile.city || 'Brasil';
+  // Logado: mostra o perfil da CONTA. Deslogado: o perfil DESTE APARELHO.
+  // Nunca misturar os dois — misturar deixava os dados da conta anterior
+  // na tela depois de sair (nome, @, cidade e foto ficavam visíveis).
+  const v = cloudMode && cloudProfile ? {
+    name: cloudProfile.display_name || '',
+    handle: cloudProfile.handle || '',
+    city: cloudProfile.city || '',
+    bio: cloudProfile.bio || '',
+    avatarUrl: cloudProfile.avatar_url || ''
+  } : {
+    name: profile.name || '',
+    handle: profile.handle || '',
+    city: profile.city || '',
+    bio: profile.bio || '',
+    avatarUrl: ''
+  };
+  $('#pfNameView').textContent = v.name || 'Observador(a)';
+  $('#pfHandleView').textContent = v.handle ? '@' + v.handle.replace(/^@/, '') : '@observador';
+  $('#pfCityView').textContent = v.city || 'Brasil';
   const av = $('#pfAvatar');
-  if (profile.avatarId) {
+  if (cloudMode && v.avatarUrl) {
+    av.innerHTML = '<img src="' + esc(v.avatarUrl) + '" alt="Foto de perfil">';
+  } else if (!cloudMode && profile.avatarId) {
     const url = await photoURL(profile.avatarId);
     av.innerHTML = url ? '<img src="' + url + '" alt="Foto de perfil">' : '🐦';
   } else av.textContent = '🐦';
-  $('#pfName').value = profile.name || '';
-  $('#pfHandle').value = profile.handle || '';
-  $('#pfCity').value = profile.city || '';
-  $('#pfBio').value = profile.bio || '';
+  $('#pfName').value = v.name;
+  $('#pfHandle').value = v.handle;
+  $('#pfCity').value = v.city;
+  $('#pfBio').value = v.bio;
 }
 $('#pfPhotoDrop').addEventListener('click', () => $('#pfPhotoInput').click());
 $('#pfPhotoInput').addEventListener('change', async (e) => {
@@ -1303,16 +1313,18 @@ $('#pfPhotoInput').addEventListener('change', async (e) => {
 });
 $('#pfForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  profile.name = $('#pfName').value.trim();
-  profile.handle = $('#pfHandle').value.trim().replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
-  profile.city = $('#pfCity').value.trim();
-  profile.bio = $('#pfBio').value.trim();
+  const name = $('#pfName').value.trim();
+  const handle = $('#pfHandle').value.trim().replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+  const city = $('#pfCity').value.trim();
+  const bio = $('#pfBio').value.trim();
   if (cloudMode && sb) {
+    // Conta logada: salva SÓ na nuvem. Não tocar no perfil local deste
+    // aparelho — ele pertence ao aparelho, não à conta.
     const payload = {
-      display_name: profile.name || null,
-      handle: profile.handle || null,
-      city: profile.city || null,
-      bio: profile.bio || null
+      display_name: name || null,
+      handle: handle || null,
+      city: city || null,
+      bio: bio || null
     };
     if (pendingAvatarBlob) {
       try {
@@ -1328,13 +1340,15 @@ $('#pfForm').addEventListener('submit', async (e) => {
       return;
     }
     cloudProfile = data;
-    profile.avatarId = data.avatar_url || '';
     pendingAvatarBlob = null;
-    saveProfile();
     renderProfileView();
     toast('Perfil salvo na nuvem.');
     return;
   }
+  profile.name = name;
+  profile.handle = handle;
+  profile.city = city;
+  profile.bio = bio;
   if (pendingAvatarBlob) {
     const id = uid();
     if (await idbPut(id, pendingAvatarBlob)) {

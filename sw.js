@@ -1,5 +1,5 @@
 /* App de Aves — service worker (PWA com servidor) */
-const CACHE = 'app-de-aves-v5'; // v5: perfil da conta não herda foto/nome do aparelho; apagar conta mostra o erro real
+const CACHE = 'app-de-aves-v6'; // v6: perfil da conta e do aparelho separados — ao sair, a tela não mostra mais os dados da conta anterior
 const SHELL = [
   './',
   './index.html',
