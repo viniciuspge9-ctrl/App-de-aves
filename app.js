@@ -1,5 +1,5 @@
 'use strict';
-/* App de Aves — PWA com servidor (Supabase).
+/* Passarim — PWA com servidor (Supabase).
    Sem login: dados no aparelho (localStorage + IndexedDB), como antes.
    Com login: registros, perfil, feed, seguir, curtidas e comentários vão
    para o Supabase (projeto app-de-aves). A chave abaixo é a chave pública
@@ -1506,7 +1506,7 @@ $('#authGoBtn').addEventListener('click', async () => {
     $('#authMsg').textContent = 'Criando conta…';
     const { data, error } = await sb.auth.signUp({ email, password: pass });
     if (error) { $('#authMsg').textContent = 'Não consegui criar a conta: ' + authErrorText(error); return; }
-    if (data.session) { $('#authMsg').textContent = ''; toast('Conta criada! Bem-vindo(a) ao App de Aves.'); }
+    if (data.session) { $('#authMsg').textContent = ''; toast('Conta criada! Bem-vindo(a) ao Passarim.'); }
     else { $('#authMsg').textContent = 'Conta criada! Verifique seu e-mail para confirmar e depois entre.'; }
     return;
   }
@@ -1649,11 +1649,11 @@ $('#exportBtn').addEventListener('click', async () => {
     const blob = await idbGet(profile.avatarId);
     if (blob) photos[profile.avatarId] = await blobToDataURL(blob);
   }
-  const data = { app: 'App de Aves (PWA)', version: 1, exportedAt: new Date().toISOString(), profile, records, photos };
+  const data = { app: 'Passarim (PWA)', version: 1, exportedAt: new Date().toISOString(), profile, records, photos };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'app-de-aves-backup.json';
+  a.download = 'passarim-backup.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   toast('Backup exportado.');

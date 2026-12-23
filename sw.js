@@ -1,5 +1,5 @@
-/* App de Aves — service worker (PWA com servidor) */
-const CACHE = 'app-de-aves-v11'; // v11: entrar é a página inicial (um card: e-mail, senha, recuperar); Configurações via engrenagem no Perfil
+/* Passarim — service worker (PWA com servidor) */
+const CACHE = 'passarim-v12'; // v12: nome do app passa a ser Passarim
 const SHELL = [
   './',
   './index.html',
@@ -11,7 +11,7 @@ const SHELL = [
   './vendor/leaflet.css',
   './vendor/supabase.min.js'
 ];
-const TILE_CACHE = 'app-de-aves-tiles-v1';
+const TILE_CACHE = 'passarim-tiles-v1';
 const MAX_TILES = 150;
 
 self.addEventListener('install', (event) => {
