@@ -1290,6 +1290,15 @@ function limparFormPerfil() {
   p.style.display = 'none';
 }
 
+// Sub-telas da aba Perfil: Entrar / Meu perfil / Editar perfil.
+let profileSub = 'login';
+function showProfileSub(name) {
+  profileSub = name;
+  $('#pfSubLogin').style.display = name === 'login' ? 'block' : 'none';
+  $('#pfSubView').style.display = name === 'view' ? 'block' : 'none';
+  $('#pfSubEdit').style.display = name === 'edit' ? 'block' : 'none';
+}
+
 async function renderProfileView() {
   renderProgress();
   // Logado: mostra o perfil da CONTA. Deslogado: o perfil DESTE APARELHO.
@@ -1323,7 +1332,13 @@ async function renderProfileView() {
   $('#pfHandle').value = v.handle;
   $('#pfCity').value = v.city;
   $('#pfBio').value = v.bio;
+  // Escolhe a sub-tela: deslogado vê Entrar; logado vê Meu perfil — mas
+  // nunca tira o usuário da edição no meio do caminho.
+  if (!cloudMode) showProfileSub('login');
+  else if (profileSub === 'login') showProfileSub('view');
 }
+$('#editProfileBtn').addEventListener('click', () => { renderProfileView(); showProfileSub('edit'); });
+$('#pfCancelBtn').addEventListener('click', () => { limparFormPerfil(); showProfileSub('view'); });
 $('#pfPhotoDrop').addEventListener('click', () => $('#pfPhotoInput').click());
 $('#pfPhotoInput').addEventListener('change', async (e) => {
   const file = e.target.files[0];
@@ -1371,6 +1386,7 @@ $('#pfForm').addEventListener('submit', async (e) => {
     pendingAvatarBlob = null;
     renderProfileView();
     toast('Perfil salvo na nuvem.');
+    showProfileSub('view');
     return;
   }
   profile.name = name;
@@ -1388,6 +1404,7 @@ $('#pfForm').addEventListener('submit', async (e) => {
   saveProfile();
   renderProfileView();
   toast('Perfil salvo.');
+  showProfileSub('view');
 });
 
 /* --- autenticação --- */

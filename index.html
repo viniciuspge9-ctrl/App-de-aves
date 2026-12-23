@@ -407,89 +407,108 @@ nav{
     <h2>Meu perfil</h2>
     <p class="lead">Seu perfil e sua conta. Sem login, tudo fica só neste aparelho; com login, seus registros vão para a nuvem e você pode publicar no feed.</p>
 
-    <div class="card" id="accountCard">
-      <h3>Conta</h3>
-      <div id="authLoggedOut">
-        <p class="muted">Entre para sincronizar seus registros, publicar no feed e seguir outros observadores.</p>
-        <label for="authEmail">E-mail</label>
-        <input type="email" id="authEmail" placeholder="voce@exemplo.com" autocomplete="email">
-        <label for="authPass">Senha</label>
-        <input type="password" id="authPass" placeholder="Mínimo de 6 caracteres" autocomplete="current-password">
-        <div class="btn-row">
-          <button type="button" class="btn btn-primary" id="loginBtn">Entrar</button>
-          <button type="button" class="btn btn-outline" id="signupBtn">Criar conta</button>
-        </div>
-        <div class="btn-row">
-          <button type="button" class="btn btn-ghost" id="googleBtn">Entrar com Google</button>
-        </div>
-        <p class="hint">Login com Google em breve.</p>
-        <p class="hint" id="authMsg"></p>
-      </div>
-      <div id="authLoggedIn" style="display:none">
-        <p><b id="authEmailView"></b></p>
-        <p class="muted" id="authStatusView"></p>
-        <div class="btn-row">
-          <button type="button" class="btn btn-outline btn-sm" id="syncBtn">⬆️ Sincronizar registros deste aparelho</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="logoutBtn">Sair</button>
-        </div>
-        <p class="hint">A sincronização envia para a nuvem os registros deste aparelho que ainda não estão lá (começando privados), com as fotos.</p>
-        <div class="btn-row">
-          <button type="button" class="btn btn-outline btn-sm" id="testConnBtn">🔌 Testar conexão</button>
-        </div>
-        <p class="hint" id="connMsg"></p>
-        <div class="btn-row">
-          <button type="button" class="btn btn-danger btn-sm" id="deleteAccountBtn">Apagar minha conta e todos os meus dados</button>
+    <!-- Sub-tela: Entrar -->
+    <div id="pfSubLogin">
+      <div class="card">
+        <h3>Conta</h3>
+        <div id="authLoggedOut">
+          <p class="muted">Entre para sincronizar seus registros, publicar no feed e seguir outros observadores.</p>
+          <label for="authEmail">E-mail</label>
+          <input type="email" id="authEmail" placeholder="voce@exemplo.com" autocomplete="email">
+          <label for="authPass">Senha</label>
+          <input type="password" id="authPass" placeholder="Mínimo de 6 caracteres" autocomplete="current-password">
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary" id="loginBtn">Entrar</button>
+            <button type="button" class="btn btn-outline" id="signupBtn">Criar conta</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-ghost" id="googleBtn">Entrar com Google</button>
+          </div>
+          <p class="hint">Login com Google em breve.</p>
+          <p class="hint" id="authMsg"></p>
         </div>
       </div>
     </div>
 
-    <div class="card">
-      <div class="avatar-wrap">
-        <div class="avatar" id="pfAvatar">🐦</div>
-        <div class="who">
-          <b id="pfNameView">Observador(a)</b>
-          <span id="pfHandleView">@observador</span><br>
-          <span id="pfCityView"></span>
+    <!-- Sub-tela: Meu perfil -->
+    <div id="pfSubView" style="display:none">
+      <div class="card">
+        <h3>Conta</h3>
+        <div id="authLoggedIn">
+          <p><b id="authEmailView"></b></p>
+          <p class="muted" id="authStatusView"></p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-outline btn-sm" id="syncBtn">⬆️ Sincronizar registros deste aparelho</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="logoutBtn">Sair</button>
+          </div>
+          <p class="hint">A sincronização envia para a nuvem os registros deste aparelho que ainda não estão lá (começando privados), com as fotos.</p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-outline btn-sm" id="testConnBtn">🔌 Testar conexão</button>
+          </div>
+          <p class="hint" id="connMsg"></p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-danger btn-sm" id="deleteAccountBtn">Apagar minha conta e todos os meus dados</button>
+          </div>
         </div>
       </div>
-      <div class="progress-stats" style="margin-top:14px">
-        <div class="stat" style="background:var(--green-100)"><b id="pfStatLifers" style="color:var(--green-800)">0</b><span style="color:var(--muted)">lifers</span></div>
-        <div class="stat" style="background:var(--green-100)"><b id="pfStatRecords" style="color:var(--green-800)">0</b><span style="color:var(--muted)">avistamentos</span></div>
-        <div class="stat" style="background:var(--green-100)"><b id="pfStatPct" style="color:var(--green-800)">0%</b><span style="color:var(--muted)">do Brasil</span></div>
+
+      <div class="card">
+        <div class="avatar-wrap">
+          <div class="avatar" id="pfAvatar">🐦</div>
+          <div class="who">
+            <b id="pfNameView">Observador(a)</b>
+            <span id="pfHandleView">@observador</span><br>
+            <span id="pfCityView"></span>
+          </div>
+        </div>
+        <div class="progress-stats" style="margin-top:14px">
+          <div class="stat" style="background:var(--green-100)"><b id="pfStatLifers" style="color:var(--green-800)">0</b><span style="color:var(--muted)">lifers</span></div>
+          <div class="stat" style="background:var(--green-100)"><b id="pfStatRecords" style="color:var(--green-800)">0</b><span style="color:var(--muted)">avistamentos</span></div>
+          <div class="stat" style="background:var(--green-100)"><b id="pfStatPct" style="color:var(--green-800)">0%</b><span style="color:var(--muted)">do Brasil</span></div>
+        </div>
+        <div class="btn-row" style="margin-top:14px">
+          <button type="button" class="btn btn-outline btn-sm" id="editProfileBtn">Editar perfil</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Seus dados</h3>
+        <p class="muted">Sem login, tudo fica guardado neste aparelho (navegador). Se apagar os dados do navegador, os registros se perdem — faça backup exportando. Com login, seus registros também ficam guardados na nuvem.</p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-outline btn-sm" id="exportBtn">⬇️ Exportar meus dados</button>
+          <button type="button" class="btn btn-outline btn-sm" id="importBtn">⬆️ Importar backup</button>
+        </div>
+        <input type="file" id="importInput" class="photo-input" accept="application/json">
+        <div class="btn-row">
+          <button type="button" class="btn btn-danger btn-sm" id="wipeBtn">Apagar todos os meus dados</button>
+        </div>
       </div>
     </div>
 
-    <form id="pfForm" class="card">
-      <h3>Editar perfil</h3>
-      <label for="pfPhotoInput">Foto de perfil</label>
-      <div class="photo-drop" id="pfPhotoDrop">
-        <div class="ph-ic">🖼️</div>
-        <div>Toque para escolher uma foto</div>
-        <img id="pfPhotoPreview" alt="" style="display:none">
+    <!-- Sub-tela: Editar perfil -->
+    <div id="pfSubEdit" style="display:none">
+      <div class="btn-row" style="margin-bottom:12px">
+        <button type="button" class="btn btn-outline btn-sm" id="pfCancelBtn">← Voltar</button>
       </div>
-      <input type="file" id="pfPhotoInput" class="photo-input" accept="image/*">
-      <label for="pfName">Nome</label>
-      <input type="text" id="pfName" placeholder="Ex.: Vinícius" maxlength="60">
-      <label for="pfHandle">@ (apelido)</label>
-      <input type="text" id="pfHandle" placeholder="Ex.: vini_aves" maxlength="30">
-      <label for="pfCity">Cidade / UF</label>
-      <input type="text" id="pfCity" placeholder="Ex.: Natal/RN" maxlength="60">
-      <label for="pfBio">Bio</label>
-      <textarea id="pfBio" placeholder="Ex.: Observador de aves do RN. Apaixonado por lifers e passarinhadas ao amanhecer." maxlength="200"></textarea>
-      <button type="submit" class="btn btn-primary">Salvar perfil</button>
-    </form>
-
-    <div class="card">
-      <h3>Seus dados</h3>
-      <p class="muted">Sem login, tudo fica guardado neste aparelho (navegador). Se apagar os dados do navegador, os registros se perdem — faça backup exportando. Com login, seus registros também ficam guardados na nuvem.</p>
-      <div class="btn-row">
-        <button type="button" class="btn btn-outline btn-sm" id="exportBtn">⬇️ Exportar meus dados</button>
-        <button type="button" class="btn btn-outline btn-sm" id="importBtn">⬆️ Importar backup</button>
-      </div>
-      <input type="file" id="importInput" class="photo-input" accept="application/json">
-      <div class="btn-row">
-        <button type="button" class="btn btn-danger btn-sm" id="wipeBtn">Apagar todos os meus dados</button>
-      </div>
+      <form id="pfForm" class="card">
+        <h3>Editar perfil</h3>
+        <label for="pfPhotoInput">Foto de perfil</label>
+        <div class="photo-drop" id="pfPhotoDrop">
+          <div class="ph-ic">🖼️</div>
+          <div>Toque para escolher uma foto</div>
+          <img id="pfPhotoPreview" alt="" style="display:none">
+        </div>
+        <input type="file" id="pfPhotoInput" class="photo-input" accept="image/*">
+        <label for="pfName">Nome</label>
+        <input type="text" id="pfName" placeholder="Ex.: Vinícius" maxlength="60">
+        <label for="pfHandle">@ (apelido)</label>
+        <input type="text" id="pfHandle" placeholder="Ex.: vini_aves" maxlength="30">
+        <label for="pfCity">Cidade / UF</label>
+        <input type="text" id="pfCity" placeholder="Ex.: Natal/RN" maxlength="60">
+        <label for="pfBio">Bio</label>
+        <textarea id="pfBio" placeholder="Ex.: Observador de aves do RN. Apaixonado por lifers e passarinhadas ao amanhecer." maxlength="200"></textarea>
+        <button type="submit" class="btn btn-primary">Salvar perfil</button>
+      </form>
     </div>
 
     <p class="footer-note">App de Aves • lista de espécies: CBRO, Lista comentada das aves do Brasil, 2ª edição (2021).<br>Versão com conta e feed — seus registros ficam na nuvem quando você entra; sem login, continuam só no aparelho.</p>

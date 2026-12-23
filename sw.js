@@ -1,5 +1,5 @@
 /* App de Aves — service worker (PWA com servidor) */
-const CACHE = 'app-de-aves-v8'; // v8: setSession com changed/oldId (limpa estado ao trocar de conta); loadCloudProfile descarta resposta atrasada
+const CACHE = 'app-de-aves-v9'; // v9: aba Perfil separada em 3 sub-telas (Entrar / Meu perfil / Editar perfil)
 const SHELL = [
   './',
   './index.html',
